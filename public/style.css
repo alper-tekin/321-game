@@ -417,6 +417,13 @@ button.link:hover { color: var(--text); filter: none; }
 .dot.off { background: var(--muted); box-shadow: none; }
 .player-chip.waiting { border: 1px dashed var(--line-strong); background: transparent; color: var(--muted); }
 
+/* Lobi: 2. oyuncunun gördüğü salt-okunur maç ayarları */
+.setting-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px;
+  background: var(--input-bg); border: 1px solid var(--line); border-radius: var(--radius-s);
+}
+
 /* ---------- Son maçlar (giriş ekranı) ---------- */
 .match-list { display: flex; flex-direction: column; gap: 6px; }
 .match-row {

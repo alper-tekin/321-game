@@ -246,7 +246,14 @@ function renderLobby() {
           <select id="target">${[3, 5, 7, 10].map((n) => `<option ${n === state.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
         </div>
         <button class="primary full" id="start" ${full ? '' : 'disabled'}>Başla</button>
-      </div>` : `<p class="center muted">${full ? `Kurucunun oyunu başlatması bekleniyor… (${state.mode === 'country' ? 'Ülke modu' : 'Klasik mod'})` : ''}</p>`}
+      </div>` : full ? `
+      <div class="card stack">
+        <h3>Maç ayarları</h3>
+        <div class="setting-row"><span class="muted">Mod</span><b>${state.mode === 'country' ? 'Ülke — takım + ülke' : 'Klasik — takım + takım'}</b></div>
+        <div class="setting-row"><span class="muted">Bitiş puanı</span><b>${state.target} puan</b></div>
+        <p class="muted small">Ayarları kurucu değiştirebilir.</p>
+      </div>
+      <p class="center muted">Kurucunun oyunu başlatması bekleniyor…</p>` : ''}
     <div class="grow"></div>
     <button class="link" id="leave">Odadan çık</button>`;
 
@@ -257,6 +264,9 @@ function renderLobby() {
     } catch {}
   });
   $('#start')?.addEventListener('click', () => send({ t: 'start', target: Number($('#target').value), mode: $('#mode').value }));
+  // Kurucu ayarı değiştirir değiştirmez 2. oyuncunun ekranına yansır
+  $('#mode')?.addEventListener('change', () => send({ t: 'settings', mode: $('#mode').value, target: Number($('#target').value) }));
+  $('#target')?.addEventListener('change', () => send({ t: 'settings', mode: $('#mode').value, target: Number($('#target').value) }));
   $('#leave').addEventListener('click', leave);
 }
 

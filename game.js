@@ -36,6 +36,7 @@ export class GameServer {
       room.lastActive = Date.now();
       switch (msg.t) {
         case 'start': return room.start(player, msg);
+        case 'settings': return room.setSettings(player, msg);
         case 'pick': return room.pick(player, msg.club);
         case 'pickCountry': return room.pickCountry(player, msg.country);
         case 'guess': return room.guess(player, msg.text);
@@ -178,6 +179,16 @@ class Room {
 
   opponent(player) {
     return this.players.find((p) => p !== player);
+  }
+
+  // Kurucu lobideyken mod/bitiş puanını değiştirince herkese anında yansır (2. oyuncu da ayarları görür).
+  setSettings(player, { target, mode }) {
+    if (player !== this.players[0]) return send(player.conn, { t: 'error', msg: 'Ayarları yalnızca kurucu değiştirebilir.' });
+    if (this.phase !== 'lobby') return;
+    let changed = false;
+    if ([3, 5, 7, 10].includes(target) && target !== this.target) { this.target = target; changed = true; }
+    if ((mode === 'country' || mode === 'classic') && mode !== this.mode) { this.mode = mode; changed = true; }
+    if (changed) this.broadcast();
   }
 
   start(player, { target, mode }) {
