@@ -83,17 +83,7 @@ function draw() {
     ? `<div class="games" role="group" aria-label="Oyun">${MODES.map((m) => `<button type="button" data-mode="${m.id}" aria-pressed="${m.id === mode.id}">${m.name}</button>`).join('')}</div>`
     : `<p class="chosen">${mode.name}</p>`);
 
-  fill('#brief', {
-    classic: 'İki kulübün ortak oyuncusunu bul.',
-    country: 'Takıma ve ülkeye uyan ismi bul.',
-    grid: 'Doğru isimlerle üç kutuyu birleştir.',
-    career: 'Kulüplerinden futbolcuyu tanı.',
-    common: 'İki ismin ortak takımını bul.',
-    chain: 'Ortak takımla zinciri sürdür.',
-    wordleClub: 'Altı denemede takımı bul.',
-    wordlePlayer: 'Altı denemede soyadını bul.',
-    lineup: '90 saniyede ilk 11’i tamamla.',
-  }[mode.id]);
+  fill('#brief', mode.brief); // telefonda seçili oyunun altında tek satır
 
   // 2: rakip
   $('#step2').hidden = !room && !!invited;

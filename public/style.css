@@ -792,7 +792,7 @@ body:has(.start)::before, body:has(.start)::after { display: none; }
 .start { display: grid; gap: 12px; }
 .start-head { padding-right: 48px; min-height: 40px; }
 .brand { font: 900 22px/32px var(--font-display); letter-spacing: -1px; }
-#brief { margin-top: 7px; font-size: clamp(12px, 3.6vw, 15px); color: var(--muted); }
+#brief { margin-top: 7px; font-size: clamp(12px, 3.6vw, 15px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media(min-width:900px) { .brand { font-size:30px; } #brief { display:none; } }
 .brand i { font-style: normal; color: var(--accent); }
 .start h1 { font: 800 clamp(27px, 7.9vw, 38px)/1.04 var(--font-display); letter-spacing: -.035em; text-wrap: balance; }
@@ -887,7 +887,7 @@ body:has(.start) #toast { bottom: auto; top: 62px; z-index: 30; }
 .stage .cell.picked i { color: var(--accent); animation: blink 1.2s ease-in-out infinite; }
 
 /* Tarayıcı çubukları açıkken telefonun görünür yüksekliği azalır: aralıklar sıkışır, oyun adları tam kalır */
-@media (max-width: 899px) and (max-height: 720px) {
+@media (max-width: 899px) and (max-height: 760px) {
   .start, .steps { gap: 8px; }
   .start h1 { font-size: 25px; }
   .stage { padding-block: 8px; }
@@ -895,6 +895,12 @@ body:has(.start) #toast { bottom: auto; top: 62px; z-index: 30; }
   .pair button, #rival .segment button { padding-block: 9px; }
   .digit { font-size: 54px; }
   #step1 { padding-top: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  #brief { margin-top: 3px; }
+}
+/* Küçük telefonda (iPhone SE gibi) örnek sahne biraz küçülür, seçimler ve başla düğmesi tek ekrana sığar */
+@media (max-width: 899px) and (max-height: 700px) {
+  .scene { height: 174px; }
+  .scene > * { zoom: .84; }
 }
 
 /* ---------- Süre, XOX ---------- */
