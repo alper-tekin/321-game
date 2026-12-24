@@ -20,6 +20,9 @@ const MIN_TURKISH_CLUB_SITELINKS = 15;
 const CLUB_BATCH = 15;
 const LABEL_BATCH = 300;
 const LANGS = ['tr', 'en', 'mul'];
+// Tek kulüplü oyuncular (Totti, Maldini, Puyol…) iki takımın ortak oyuncusu olamaz ama takım + ülke
+// sorularında doğru cevaptır. Bilinen futbolcularla sınırlı tutulur ki veri şişmesin.
+const MIN_SINGLE_CLUB_SITELINKS = 10;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -174,6 +177,12 @@ function pickName(entry) {
   return entry?.tr || entry?.en || entry?.mul || null;
 }
 
+// "Vitinha (Şubat 2000 doğumlu futbolcu)" -> "Vitinha"
+function pickPlayerName(entry) {
+  const name = pickName(entry);
+  return name ? name.replace(/\s*\([^()]*\)\s*$/, '') || name : null;
+}
+
 // ---------- Transfermarkt transfer geçmişi ----------
 // Wikidata'nın P54 kulüp kayıtları son dönem transferlerinin yarısından çoğunu kaçırıyor.
 // Bu yüzden dcaribou/transfermarkt-datasets (CC0) transfer tablosu ikincil kaynak olarak
@@ -224,45 +233,52 @@ async function fetchTmTransfers() {
     out.push({
       playerId: v[col('player_id')],
       player: v[col('player_name')],
-      from: v[col('from_club_name')],
-      to: v[col('to_club_name')],
+      from: { id: v[col('from_club_id')], name: v[col('from_club_name')] },
+      to: { id: v[col('to_club_id')], name: v[col('to_club_name')] },
     });
   }
   return out;
 }
 
-// TM kulüp adları ("Bayern Munich", "Mainz") bizim kulüplerle eşlenir.
-// Önce tam isim/takma ad eşleşmesi, olmazsa belirgin kelime alt kümesi eşleşmesi.
-// Dönüş: kulübün Wikidata kimliği veya null. (playerClubs kulübü kimlik olarak saklar.)
+// TM kulüpleri bizim kulüplerle Transfermarkt takım kimliği (Wikidata P7223) üzerinden eşlenir.
+// İsimle eşlemek yanıltıcıydı: TM'deki "Sporting" (Lizbon) Sporting Gijón'a, "Auckland FC" ise
+// Auckland City'ye yazılıyordu. İsim yalnızca kimliği Wikidata'da olmayan kulüplerde (örn. FC Augsburg)
+// ve birebir tuttuğunda kullanılır.
 const GENERIC_CLUB_TOKENS = new Set(['fc', 'cf', 'ac', 'sc', 'afc', 'cfc', 'if', 'bk', 'fk', 'sk', 'ik', 'cd', 'ud', 'sd', 'as', 'ss', 'us', 'club', 'de', 'the', 'football', 'futbol', 'spor', 'kulubu', 'calcio', 'fussball']);
 
-function buildClubMatcher(clubs) {
-  const byName = new Map();
-  const tokenSets = [];
-  clubs.forEach((c, i) => {
-    const names = [...new Set([c.name, ...c.aliases].map(normalize).filter(Boolean))];
-    for (const n of names) {
-      if (!byName.has(n)) byName.set(n, new Set());
-      byName.get(n).add(i);
-    }
-    tokenSets.push(new Set([...new Set(names.flatMap((n) => n.split(' ')))].filter((t) => !GENERIC_CLUB_TOKENS.has(t))));
+async function buildClubMatcher(clubs) {
+  const rows = await cachedById('club-tm-ids-v1', clubs.map((c) => c.id), 400, async (batch) => {
+    const r = await sparql(`SELECT ?c ?t WHERE { VALUES ?c { ${batch.map((id) => `wd:${id}`).join(' ')} } ?c wdt:P7223 ?t. }`);
+    await sleep(300);
+    return r.map((x) => [qid(x.c.value), x.t.value]);
   });
-  return (name) => {
-    const k = normalize(name);
-    if (!k) return null;
-    const direct = byName.get(k);
-    if (direct) return direct.size === 1 ? clubs[[...direct][0]].id : null;
-    const toks = [...new Set(k.split(' ').filter((t) => !GENERIC_CLUB_TOKENS.has(t)))];
-    if (!toks.length) return null;
-    let hit = -1;
-    for (let i = 0; i < tokenSets.length; i++) {
-      if (toks.every((t) => tokenSets[i].has(t))) {
-        if (hit >= 0) return null; // birden fazla kulüple eşleşiyor, belirsiz
-        hit = i;
-      }
+  const byTmId = new Map(rows.map(([club, tmId]) => [tmId, club]));
+  const withId = new Set(rows.map(([club]) => club));
+  const simplify = (name) => normalize(name).split(' ').filter((t) => !GENERIC_CLUB_TOKENS.has(t)).join(' ');
+  const byName = new Map();
+  for (const c of clubs) {
+    if (withId.has(c.id)) continue;
+    for (const n of new Set([c.name, ...c.aliases].map(simplify).filter(Boolean))) {
+      byName.set(n, byName.has(n) && byName.get(n) !== c.id ? null : c.id); // iki kulübe uyan isim belirsizdir
     }
-    return hit >= 0 ? clubs[hit].id : null;
-  };
+  }
+  console.log(`  ${withId.size}/${clubs.length} kulübün Transfermarkt kimliği var`);
+  return ({ id, name }) => byTmId.get(id) ?? (name ? byName.get(simplify(name)) : null) ?? null;
+}
+
+// Transfermarkt oyuncu kimliği (Wikidata P2446) -> { qid, pop }. Adaşları (iki Aaron Ramsey, iki João Moutinho)
+// ancak kimlik ayırabilir.
+async function fetchTmPlayerQids(tmIds) {
+  const rows = await cachedById('tm-player-qids-v1', tmIds, 1500, async (batch) => {
+    const r = await sparql(`
+      SELECT ?t ?p ?pl WHERE {
+        VALUES ?t { ${batch.map((id) => `"${id}"`).join(' ')} }
+        ?p wdt:P2446 ?t; wdt:P31 wd:Q5; wikibase:sitelinks ?pl.
+      }`);
+    await sleep(300);
+    return r.map((x) => [x.t.value, qid(x.p.value), Number(x.pl.value)]);
+  });
+  return new Map(rows.map(([t, id, pop]) => [t, { id, pop }]));
 }
 
 // Önceki build'in oyuncu listesiyle isim -> kimlik eşleşmesi (ikincil kaynakları bağlamak için)
@@ -275,7 +291,8 @@ function buildPlayerMatcher(prevPlayers) {
     const arr = byName.get(k);
     if (!arr.includes(id)) arr.push(id);
   };
-  for (const p of prevPlayers) for (const n of [p.name, ...p.aliases]) add(n, p.id);
+  // tm- kimlikliler her derlemede yeniden üretilir; burada kalırlarsa kendi isimleriyle eşleşip kaybolurlar
+  for (const p of prevPlayers) if (/^Q\d+$/.test(p.id)) for (const n of [p.name, ...p.aliases]) add(n, p.id);
   return byName;
 }
 
@@ -295,46 +312,39 @@ async function mergeTmTransfers(clubs, playerClubs, playerPop, playerByName) {
   const tmNames = new Map();
   try {
     const transfers = await fetchTmTransfers();
-    const matchClub = buildClubMatcher(clubs);
-
-    const clubCache = new Map();
-    const resolveClub = (name) => {
-      if (!clubCache.has(name)) clubCache.set(name, matchClub(name));
-      return clubCache.get(name);
-    };
+    const matchClub = await buildClubMatcher(clubs);
 
     // TM oyuncu kimliğine göre tüm transferleri topla
     const tmPlayers = new Map();
     for (const t of transfers) {
       if (!t.playerId || !t.player) continue;
-      const from = t.from ? resolveClub(t.from) : null;
-      const to = t.to ? resolveClub(t.to) : null;
-      if (!from && !to) continue;
+      const found = [matchClub(t.from), matchClub(t.to)].filter(Boolean);
+      if (!found.length) continue;
       if (!tmPlayers.has(t.playerId)) tmPlayers.set(t.playerId, { name: t.player, clubs: new Set() });
-      const p = tmPlayers.get(t.playerId);
-      if (from) p.clubs.add(from);
-      if (to) p.clubs.add(to);
+      for (const c of found) tmPlayers.get(t.playerId).clubs.add(c);
     }
+    const byTmId = await fetchTmPlayerQids([...tmPlayers.keys()]);
+    const claimed = new Set([...tmPlayers.keys()].map((t) => byTmId.get(t)?.id).filter(Boolean));
 
-    let added = 0, created = 0, ambiguous = 0;
+    let added = 0, created = 0, byName = 0;
     for (const [tmId, tp] of tmPlayers) {
-      const candidates = playerByName.get(normalize(tp.name)) ?? [];
-      let target = null;
-      if (candidates.length === 1) target = candidates[0];
-      else if (candidates.length > 1) {
-        // Aynı isimde birden fazla oyuncu varsa kulüp örtüşmesiyle ayıkla
-        const withOverlap = candidates.filter((id) => {
+      const exact = byTmId.get(tmId);
+      let target = exact?.id ?? null;
+      if (!target) {
+        // Kimliği Wikidata'da olmayan oyuncu: isim yetmez, kulüplerin de en az yarısı örtüşmeli
+        const same = (playerByName.get(normalize(tp.name)) ?? []).filter((id) => {
           const set = playerClubs.get(id);
-          return set && [...tp.clubs].some((c) => set.has(c));
+          if (!set || claimed.has(id)) return false;
+          const shared = [...tp.clubs].filter((c) => set.has(c)).length;
+          return shared > 0 && shared * 2 >= Math.min(set.size, tp.clubs.size);
         });
-        if (withOverlap.length === 1) target = withOverlap[0];
-        else ambiguous++;
+        if (same.length === 1) { target = same[0]; claimed.add(target); byName++; }
       }
       if (target) {
+        if (!playerClubs.has(target)) { playerClubs.set(target, new Set()); playerPop.set(target, exact?.pop ?? 0); }
         const set = playerClubs.get(target);
-        if (!set) continue;
         for (const c of tp.clubs) if (!set.has(c)) { set.add(c); added++; }
-      } else if (!candidates.length && tp.clubs.size >= 2) {
+      } else if (tp.clubs.size >= 2) {
         // Wikidata'da hiç bulunmayan oyuncu: en az 2 seçilebilir kulübü varsa oyuna ekle
         const id = `tm-${tmId}`;
         playerClubs.set(id, new Set(tp.clubs));
@@ -343,7 +353,7 @@ async function mergeTmTransfers(clubs, playerClubs, playerPop, playerByName) {
         created++;
       }
     }
-    console.log(`  ${added} kulüp kaydı eklendi, ${created} yeni oyuncu, ${ambiguous} belirsiz isim atlandı`);
+    console.log(`  ${tmPlayers.size} TM oyuncusu: ${claimed.size - byName} kimlikle, ${byName} isim + kulüple eşleşti; ${added} kulüp kaydı eklendi, ${created} yeni oyuncu`);
   } catch (err) {
     console.warn('  Transfermarkt birleşimi atlandı:', err.message);
   }
@@ -442,7 +452,7 @@ function findSquadTemplateNames(wikitext) {
   return [...names];
 }
 
-async function applyWikiSquads(clubs, playerClubs, playerByName) {
+async function applyWikiSquads(clubs, playerClubs, playerByName, mainName) {
   console.log('Wikipedia güncel kadroları çekiliyor...');
   try {
     // Kulüp Wikidata kimliği -> İngilizce Wikipedia makale başlığı (önbellekli)
@@ -486,7 +496,7 @@ async function applyWikiSquads(clubs, playerClubs, playerByName) {
     const unresolved = [];
     for (const t of allTitles) {
       const candidates = playerByName.get(normalize(t));
-      if (candidates?.length === 1) titleToQid.set(t, candidates[0]);
+      if (candidates?.length === 1 && mainName.get(candidates[0]) === normalize(t)) titleToQid.set(t, candidates[0]);
       else unresolved.push(t);
     }
     if (unresolved.length) {
@@ -659,6 +669,18 @@ async function fetchPlayerCountries(playerIds) {
   return map;
 }
 
+// Tek kulüplü adaylardan yalnızca futbolcuları bırakır: kulübe bir şekilde bağlanmış fizikçi ya da
+// siyasetçiler (Niels Bohr, Akademisk Boldklub) oyuna girmesin.
+async function fetchFootballers(ids) {
+  console.log(`Tek kulüplü oyuncuların mesleği kontrol ediliyor (${ids.length})...`);
+  const rows = await cachedById('player-footballer-v1', ids, 400, async (batch) => {
+    const r = await sparql(`SELECT ?p WHERE { VALUES ?p { ${batch.map((id) => `wd:${id}`).join(' ')} } ?p wdt:P106 wd:Q937857. }`);
+    await sleep(300);
+    return r.map((x) => [qid(x.p.value)]);
+  });
+  return new Set(rows.map(([id]) => id));
+}
+
 // Wikidata'nın henüz işlemediği transferler için elle düzeltmeler (data/overrides.json).
 // Format: { "add": { "<oyuncu QID>": ["<kulüp QID>", ...] }, "remove": { ... } }
 async function applyOverrides(clubs, playerClubs) {
@@ -686,6 +708,17 @@ async function applyOverrides(clubs, playerClubs) {
   if (applied) console.log(`  ${applied} elle düzeltme uygulandı (overrides.json)`);
 }
 
+// Kulüplerin günlük adları (Wikidata'dan gelmez); Ortak takım modunda ve aramada yazılabilsin
+const CLUB_NICKNAMES = {
+  Q6601875: ['Fener', 'FB'],
+  Q495299: ['Gala', 'Cimbom'],
+  Q192641: ['TS'],
+  Q8682: ['Real'],
+  Q18656: ['United', 'ManU'],
+  Q132885: ['Marsilya'],
+  Q101959: ['Gladbach'],
+};
+
 function aliasList(entry, name) {
   const all = new Set([entry.tr, entry.en, entry.mul, ...entry.aliases].filter(Boolean));
   all.delete(name);
@@ -706,7 +739,6 @@ async function main() {
   const pairs = await fetchMemberships(clubs);
   const clubLogos = await fetchClubLogos(clubs);
 
-  // Sadece seçili kulüplerden en az ikisinde oynamış oyuncular oyunda cevap olabilir
   const playerClubs = new Map();
   const playerPop = new Map();
   for (const [c, p, pl] of pairs) {
@@ -724,10 +756,16 @@ async function main() {
   const prevPlayers = await loadPrevPlayers();
   const playerByName = buildPlayerMatcher(prevPlayers);
   const tmNames = await mergeTmTransfers(namedClubs, playerClubs, playerPop, playerByName);
-  await applyWikiSquads(clubs, playerClubs, playerByName);
+  const mainName = new Map(prevPlayers.map((p) => [p.id, normalize(p.name)]));
+  await applyWikiSquads(clubs, playerClubs, playerByName, mainName);
   await applyOverrides(clubs, playerClubs);
-  const playerIds = [...playerClubs.keys()].filter((p) => playerClubs.get(p).size >= 2);
-  console.log(`  ${playerClubs.size} oyuncu bulundu, ${playerIds.length} tanesi en az 2 kulüpte oynamış`);
+  const multiClub = [...playerClubs.keys()].filter((p) => playerClubs.get(p).size >= 2);
+  const singles = [...playerClubs.keys()].filter((p) => playerClubs.get(p).size === 1
+    && (playerPop.get(p) ?? 0) >= MIN_SINGLE_CLUB_SITELINKS && /^Q\d+$/.test(p));
+  const footballers = await fetchFootballers(singles);
+  const oneClub = new Set(singles.filter((p) => footballers.has(p)));
+  const playerIds = [...multiClub, ...oneClub];
+  console.log(`  ${playerClubs.size} oyuncu bulundu, ${multiClub.length} tanesi en az 2 kulüpte oynamış, ${oneClub.size} bilinen tek kulüplü eklendi`);
 
   // Sadece Wikidata kimlikli oyuncular için etiket çekilir (tm- önekli olanların ismi Transfermarkt'tan gelir)
   const playerLabels = await fetchLabels(playerIds.filter((id) => /^Q\d+$/.test(id)), 'oyuncu');
@@ -761,12 +799,12 @@ async function main() {
   const outClubs = clubs
     .map((c) => {
       const entry = clubLabels.get(c.id);
-      const name = pickName(entry);
+      const name = pickName(entry)?.replace(/ \(futbol (takımı|kulübü)\)$/, '');
       if (!name) return null;
       return {
         id: c.id,
         name,
-        aliases: aliasList(entry, name),
+        aliases: [...aliasList(entry, name), ...(CLUB_NICKNAMES[c.id] ?? [])],
         country: pickName(countryLabels.get(c.country)) || '',
         pop: c.pop,
         logo: clubLogos.get(c.id) ?? null,
@@ -779,10 +817,10 @@ async function main() {
   const outPlayers = playerIds
     .map((p) => {
       const entry = playerLabels.get(p);
-      const name = pickName(entry) ?? tmNames.get(p);
+      const name = pickPlayerName(entry) ?? tmNames.get(p);
       if (!name) return null;
       const cl = [...playerClubs.get(p)].map((c) => clubIndex.get(c)).filter((i) => i !== undefined);
-      if (cl.length < 2) return null;
+      if (!cl.length || (cl.length < 2 && !oneClub.has(p))) return null;
       return { id: p, name, aliases: entry ? aliasList(entry, name) : [], pop: playerPop.get(p) ?? 0, clubs: cl, countries: [...(effectiveCountries.get(p) ?? [])] };
     })
     .filter(Boolean)
