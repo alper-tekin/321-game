@@ -3,6 +3,7 @@
 
 import { $, answerForm, app, bindAnswerForm, esc, logoImg, toast } from './ui.js';
 import { searchPlayers, searchWords } from './search.js';
+import { finalPitch } from './lineup.js';
 import { normalize } from './normalize.js';
 
 const rivalOf = (state) => state.players.find((p) => p.id !== state.you);
@@ -22,7 +23,8 @@ function turnLine(state, turn, mine) {
 
 // ---------- Kariyer ve Ortak takım: tahmin ekranının üstündeki soru ----------
 
-export function clue(state) {
+// club: tur bitince boş armaya oturan ortak takım
+export function clue(state, club) {
   if (state.career) {
     const { clubs, country } = state.career;
     return `
@@ -36,7 +38,7 @@ export function clue(state) {
   const { players, hint } = state.common;
   const card = (p) => `<div class="club-card"><span class="name">${esc(p.name)}</span><span class="muted small">${esc(p.country ?? '')}</span></div>`;
   return `
-    <div class="versus">${card(players[0])}<div class="vs">+</div>${card(players[1])}</div>
+    <div class="versus">${card(players[0])}<span class="slot crest ${club ? 'filled' : ''}">${club ? logoImg(club.logo, 'badge') : '?'}</span>${card(players[1])}</div>
     <p class="center clue-hint">${hint ? `İpucu: <b>${esc(hint)}</b> takımı` : '<span class="muted">Hangi takımda ikisi de oynadı?</span>'}</p>`;
 }
 
@@ -91,15 +93,17 @@ let pickedFor = null; // seçim hangi tur ve sıra için yapıldı
 function boardHtml(state, examples) {
   const { rows, cols, cells, line, turn } = state.grid;
   const playing = state.phase === 'grid' && turn === state.you;
-  const headCell = (h) => `<div class="head">${h.logo ? logoImg(h.logo, 'head-logo') : h.kind === 'country' ? '<span class="head-flag">🌍</span>' : ''}<span>${esc(h.name)}</span></div>`;
+  const at = playing && !examples && picked !== null ? [Math.floor(picked / 3), picked % 3] : [];
+  const dir = line && { 1: 'row', 3: 'col', 4: 'down', 2: 'up' }[line[1] - line[0]];
+  const headCell = (h, on) => `<div class="head ${on ? 'on' : ''}">${h.logo ? logoImg(h.logo, 'head-logo') : h.kind === 'country' ? '<span class="head-flag">🌍</span>' : ''}<span>${esc(h.name)}</span></div>`;
   const cell = (i) => {
     const c = cells[i];
     const where = `${rows[Math.floor(i / 3)].name} ve ${cols[i % 3].name}`;
-    if (c) return `<div class="cell ${whoClass(state, c.by)} ${line?.includes(i) ? 'won' : ''}" aria-label="${esc(where)}: ${esc(c.name)}"><i>${c.by === state.players[0].id ? 'X' : 'O'}</i><span>${esc(c.name)}</span></div>`;
+    if (c) return `<div class="cell ${whoClass(state, c.by)} ${line?.includes(i) ? `won ${dir}` : ''}" aria-label="${esc(where)}: ${esc(c.name)}"><i>${c.by === state.players[0].id ? 'X' : 'O'}</i><span>${esc(c.name)}</span></div>`;
     if (examples) return `<div class="cell example">${examples[i].map((n) => `<span>${esc(n)}</span>`).join('')}</div>`;
     return `<button class="cell ${picked === i ? 'picked' : ''}" data-cell="${i}" ${playing ? '' : 'disabled'} aria-label="${esc(where)}, boş kutu" aria-pressed="${picked === i}"></button>`;
   };
-  return `<div class="board"><div></div>${cols.map(headCell).join('')}${rows.map((r, y) => headCell(r) + [0, 1, 2].map((x) => cell(y * 3 + x)).join('')).join('')}</div>`;
+  return `<div class="board"><div></div>${cols.map((c, x) => headCell(c, x === at[1])).join('')}${rows.map((r, y) => headCell(r, y === at[0]) + [0, 1, 2].map((x) => cell(y * 3 + x)).join('')).join('')}</div>`;
 }
 
 function lastMove(state) {
@@ -240,6 +244,7 @@ export function resultText(state) {
   const name = esc(state.players.find((p) => p.id === r.winner)?.name ?? '');
   const line = (mineText, theirs) => (won ? mineText : theirs);
   switch (mode) {
+    case 'lineup': return { title: r.winner ? line('Turu aldın! +1', 'Rakip turu aldı') : 'Berabere', sub: 'Bulunan isimler · ' + state.lineup.mine.length + ' – ' + state.lineup.count };
     case 'career': return r.reason === 'timeout' ? { title: 'Süre doldu', sub: `Aranan oyuncu: <b>${esc(r.reveal.name)}</b>` } : null;
     case 'chain':
       return r.reason === 'chainLimit'
@@ -264,8 +269,9 @@ export function resultBody(state) {
   const { result: r, mode } = state;
   const names = (title, list) => (list.length ? `<div class="card stack"><h3>${title}</h3><div class="answer-list">${list.map((n) => `<span>${esc(n)}</span>`).join('')}</div></div>` : '');
   switch (mode) {
+    case 'lineup': return finalPitch(state.lineup);
     case 'career': return clue(state);
-    case 'common': return clue({ ...state, common: { ...state.common, hint: null } }).replace(/<p class="center clue-hint">.*<\/p>/s, '')
+    case 'common': return clue({ ...state, common: { ...state.common, hint: null } }, r.reveal.clubs[0]).replace(/<p class="center clue-hint">.*<\/p>/s, '')
       + `<div class="card stack"><h3>${r.reveal.clubs.length > 1 ? 'Ortak takımlar' : 'Ortak takım'}</h3><div class="chips">${r.reveal.clubs.map((c) => `<span class="chip">${logoImg(c.logo, 'logo-xs')}${esc(c.name)}</span>`).join('')}</div></div>`;
     case 'chain': return names(`${esc(state.chain.name)} için söylenebilirdi`, r.reveal.options)
       + `<div class="card stack"><h3>Son halkalar</h3><div class="chain-links">${chainLinks(state, 5)}</div></div>`;

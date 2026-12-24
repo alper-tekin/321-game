@@ -204,10 +204,11 @@ class Room {
   // Geçerli ayarları uygular; bir şey değiştiyse true döner
   applySettings({ target, mode, level }) {
     const before = `${this.mode}|${this.target}|${this.level}`;
+    const last = this.mode;
     if (typeof mode === 'string' && Object.hasOwn(MODES, mode)) this.mode = mode;
     if (typeof level === 'string' && Object.hasOwn(LEVELS, level)) this.level = level;
     if (this.game.targets.includes(target)) this.target = target;
-    else if (!this.game.targets.includes(this.target)) this.target = this.game.defaultTarget; // yeni modda geçersiz kaldı
+    else if (this.mode !== last || !this.game.targets.includes(this.target)) this.target = this.game.defaultTarget; // her oyun kendi puanıyla açılır
     return before !== `${this.mode}|${this.target}|${this.level}`;
   }
 

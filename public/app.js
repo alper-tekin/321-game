@@ -1,7 +1,9 @@
 import { $, answerForm, app, bindAnswerForm, esc, hasMouse, logoImg, toast } from './ui.js';
 import { clubs, countries, loadClubs, loadCountries, loadPlayers, searchClubNames, searchClubs, searchCountries, searchPlayers } from './search.js';
-import { LEVELS, MODES, modeOf } from './modes.js';
+import { modeOf } from './modes.js';
 import { clue, renderChain, renderGrid, renderWordle, resultBody, resultText } from './play.js';
+import { dropInvite, renderStart } from './start.js';
+import { renderLineup } from './lineup.js';
 
 const connEl = document.getElementById('conn');
 const exitBtn = document.getElementById('exit-btn');
@@ -10,6 +12,8 @@ let ws = null;
 let state = null;       // sunucudan gelen oda durumu
 let clockOffset = 0;    // sunucu saati - yerel saat
 let screenKey = null;   // ekran değişmediyse input'ları silmemek için
+let pending = null;     // girişte seçilen oyun; oda açılınca sunucuya iletilir
+let queued = null;      // bağlantı kurulmadan basılan oda isteği; bağlanınca gider
 const seenGuesses = new Set(); // sadece yeni tahminler animasyonla gelsin
 
 // İsim kalıcı (localStorage); oda bilgisi sekmeye özel (sessionStorage), böylece aynı tarayıcıda iki sekme iki ayrı oyuncu olabilir
@@ -30,6 +34,8 @@ function connect() {
     const code = session.get('room');
     const token = session.get('token');
     if (code && token) send({ t: 'rejoin', code, token });
+    else if (queued) send(queued);
+    queued = null;
   };
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
   ws.onclose = () => {
@@ -61,10 +67,18 @@ function onMessage(msg) {
       clockOffset = msg.state.now - Date.now();
       const prev = state;
       state = msg.state;
+      if (pending && state.phase === 'lobby') {
+        const { bot, mode, level } = pending;
+        // Önce oyun seçilir (sunucu bitiş puanını oyununkine çeker), sonra maç başlar. Arada oda ekranı görünmez.
+        if (state.mode !== mode) { send({ t: 'settings', mode }); break; }
+        pending = null;
+        if (bot) { send({ t: 'start', mode, level }); break; }
+      }
       render(prev);
       break;
     case 'error':
       toast(msg.msg);
+      if (!state) dropInvite();
       break;
   }
 }
@@ -93,7 +107,7 @@ function scoreboard() {
     </div>`;
 }
 
-const timerBar = () => `<div class="timer" id="timer"><i></i></div>`;
+const timerBar = () => `<div class="clock"><div class="timer" id="timer"><i></i></div><b id="secs"></b></div>`;
 
 // ---------- Ekranlar ----------
 
@@ -103,10 +117,14 @@ function render(prev) {
   screenKey = key;
   app.classList.toggle('still', same); // aynı ekran yenilenirken giriş animasyonları tekrarlanmasın
   // XOX ya da bilmece dakikalarca sürebilir; tur ortasında da çıkılabilsin (diğer ekranların kendi bağlantısı var)
-  exitBtn.hidden = !state || ['lobby', 'result', 'over'].includes(state.phase);
+  exitBtn.hidden = !state || ['result', 'over'].includes(state.phase);
 
-  if (!state) return same ? null : renderHome();
-  const screens = { lobby: renderLobby, pick: renderPick, countdown: renderCountdown, guess: renderGuess, chain: turnScreen(renderChain), grid: turnScreen(renderGrid), wordle: turnScreen(renderWordle), result: renderResult, over: renderResult };
+  if (!state || state.phase === 'lobby') {
+    renderStart(state, tools);
+    if (!state) loadRecentMatches();
+    return;
+  }
+  const screens = { lineup: turnScreen(renderLineup), pick: renderPick, countdown: renderCountdown, guess: renderGuess, chain: turnScreen(renderChain), grid: turnScreen(renderGrid), wordle: turnScreen(renderWordle), result: renderResult, over: renderResult };
   screens[state.phase](same, prev);
 }
 
@@ -138,114 +156,6 @@ async function loadRecentMatches() {
         </div>`;
     }).join('');
   } catch {} // liste yüklenemezse giriş ekranı olduğu gibi kalır
-}
-
-function renderHome() {
-  const params = new URLSearchParams(location.search);
-  const invited = params.get('oda') || '';
-  app.innerHTML = `
-    <div class="logo">3<span>·</span>2<span>·</span>1</div>
-    <p class="tagline">Arkadaşınla ya da bilgisayara karşı<br>futbol bilgi düellosu: <b>${MODES.length} farklı oyun</b>.</p>
-    <div class="card stack">
-      <div>
-        <label for="name">Adın</label>
-        <input id="name" maxlength="16" autocomplete="nickname" placeholder="Adın" value="${esc(store.get('name') || '')}">
-      </div>
-      ${invited ? '' : '<button class="primary full" id="create">Arkadaşınla oyna</button><button class="full" id="create-bot">Bilgisayara karşı oyna</button><div class="divider">ya da odaya katıl</div>'}
-      <div class="row">
-        <input id="code" class="code" inputmode="numeric" maxlength="4" placeholder="Kod" value="${esc(invited)}">
-        <button class="${invited ? 'primary' : ''}" id="join">Katıl</button>
-      </div>
-    </div>
-    <div class="card stack" id="recent" hidden>
-      <h3>Son maçlar</h3>
-      <div class="match-list" id="recent-list"></div>
-    </div>`;
-
-  const name = () => {
-    const v = $('#name').value.trim();
-    if (!v) { toast('Önce adını yaz.'); $('#name').focus(); return null; }
-    store.set('name', v);
-    return v;
-  };
-  $('#create')?.addEventListener('click', () => { const n = name(); if (n) send({ t: 'create', name: n }); });
-  $('#create-bot')?.addEventListener('click', () => { const n = name(); if (n) send({ t: 'create', name: n, bot: true }); });
-  $('#join').addEventListener('click', () => {
-    const n = name();
-    const code = $('#code').value.trim();
-    if (!n) return;
-    if (!/^\d{4}$/.test(code)) return toast('4 haneli oda kodunu yaz.');
-    send({ t: 'join', code, name: n });
-  });
-  $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#join').click(); });
-  loadRecentMatches();
-}
-
-// Tek seçimlik düğme sırası (bitiş puanı, zorluk)
-const segment = (id, label, options, value) => `
-  <div role="group" aria-label="${label}">
-    <p class="field-label">${label}</p>
-    <div class="segment">${options.map(([v, text]) => `<button type="button" id="${id}-${v}" data-${id}="${v}" aria-pressed="${v === value}">${text}</button>`).join('')}</div>
-  </div>`;
-
-function renderLobby() {
-  const isHost = state.host === state.you;
-  const full = state.players.length >= 2;
-  const bot = state.players.some((p) => p.bot);
-  const mode = modeOf(state.mode);
-  const link = `${location.origin}/?oda=${state.code}`;
-  const focused = document.activeElement?.id; // ekran yeniden kurulunca klavye odağı kaybolmasın
-  app.innerHTML = `
-    ${bot ? '<h2 class="phase-title center">Bilgisayara karşı</h2>' : `
-      <div class="card stack center">
-        <p class="muted">Oda kodu</p>
-        <div class="room-code">${state.code}</div>
-        <button class="full" id="share">Davet linkini paylaş</button>
-      </div>
-      <div class="card stack">
-        <h3>Oyuncular</h3>
-        <div class="player-list">
-          ${state.players.map((p) => `
-            <div class="player-chip"><span class="dot ${p.online ? '' : 'off'}"></span>
-              ${esc(p.name)}${p.id === state.you ? ' <span class="muted">(sen)</span>' : ''}${p.id === state.host ? ' <span class="muted small">· kurucu</span>' : ''}
-            </div>`).join('')}
-          ${full ? '' : '<div class="player-chip waiting"><span class="spinner"></span> Rakip bekleniyor…</div>'}
-        </div>
-      </div>`}
-    ${isHost ? `
-      <div class="card stack">
-        <h3>Oyun seç</h3>
-        <div class="mode-list" role="group" aria-label="Oyun">
-          ${MODES.map((m) => `<button type="button" class="mode-card" id="mode-${m.id}" data-mode="${m.id}" aria-pressed="${m.id === mode.id}">${m.icon}<span><b>${m.name}</b><small>${m.tag}</small></span></button>`).join('')}
-        </div>
-        <p class="mode-how">${mode.how}</p>
-        ${bot ? segment('level', 'Zorluk', LEVELS, state.level) : ''}
-        ${segment('target', 'Kaç puanda biter?', state.targets.map((n) => [n, n]), state.target)}
-        <button class="primary full" id="start" ${full ? '' : 'disabled'}>${full ? 'Başla' : 'Rakip bekleniyor'}</button>
-      </div>` : `
-      <div class="card stack">
-        <h3>Maç ayarları</h3>
-        <div class="setting-row"><span class="muted">Oyun</span><b>${mode.name}</b></div>
-        <div class="setting-row"><span class="muted">Bitiş puanı</span><b>${state.target} puan</b></div>
-        <p class="mode-how">${mode.how}</p>
-      </div>
-      <p class="center muted">Kurucunun oyunu başlatması bekleniyor…</p>`}
-    <div class="grow"></div>
-    <button class="link" id="leave">${bot ? 'Girişe dön' : 'Odadan çık'}</button>`;
-  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
-
-  $('#share')?.addEventListener('click', async () => {
-    try {
-      if (navigator.share) await navigator.share({ title: '3-2-1 Futbol', text: `Oda kodu: ${state.code}`, url: link });
-      else { await navigator.clipboard.writeText(link); toast('Link kopyalandı'); }
-    } catch {}
-  });
-  $('#start')?.addEventListener('click', () => send({ t: 'start' }));
-  // Kurucu ayarı değiştirir değiştirmez 2. oyuncunun ekranına yansır
-  app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', mode: b.dataset.mode })));
-  app.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', level: b.dataset.level })));
-  app.querySelectorAll('[data-target]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', target: Number(b.dataset.target) })));
-  $('#leave').addEventListener('click', leave);
 }
 
 function renderPick(same) {
@@ -461,8 +371,24 @@ function renderResult() {
   $('#leave').addEventListener('click', leave);
 }
 
+// Oda açma ve katılma isteği bağlantı gelene kadar bekler
+function enter(msg) {
+  if (ws?.readyState === 1) return send(msg);
+  queued = msg;
+  toast('Bağlanıyor…');
+}
+
+const tools = {
+  store,
+  send,
+  create({ name, bot, mode, level }) { pending = { bot, mode, level }; enter({ t: 'create', name, bot }); },
+  join(name, code) { pending = null; enter({ t: 'join', code, name }); },
+};
+
 function leave() {
-  if (!confirm('Odadan çıkmak istediğine emin misin?')) return;
+  if (!state) return render();
+  const alone = state?.phase === 'lobby' && state.players.every((p) => p.bot || p.id === state.you);
+  if (!alone && !confirm('Odadan çıkmak istediğine emin misin?')) return;
   send({ t: 'leave' });
 }
 
@@ -476,6 +402,8 @@ function tick() {
     if (bar) {
       bar.firstElementChild.style.transform = `scaleX(${Math.max(0, Math.min(1, left / state.duration))})`;
       bar.classList.toggle('low', left < (state.phase === 'pick' ? 10000 : 5000));
+      const text = `${Math.max(0, Math.ceil(left / 1000))} sn`;
+      if (bar.nextElementSibling.textContent !== text) bar.nextElementSibling.textContent = text;
     }
     const count = document.querySelector('#count');
     if (count) {

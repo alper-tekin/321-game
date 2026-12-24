@@ -254,6 +254,43 @@ test('soru üretici: her soru kendi kuralını sağlar', () => {
   }
 });
 
+test('ilk 11: oyuncuların cevapları özel, tekrara puan yok ve 11’de tur biter', t => {
+  const { game, room, a, b, tick } = setup(t, 'lineup');
+  const players = room.play.team.players;
+  const guess = text => game.handle(a, { t: 'guess', text });
+  guess(players[0].name);
+  tick(3000);
+  assert.deepEqual(lastState(a).lineup.mine, []);
+  assert.equal(lastState(a).duration, 90000);
+  for (const p of players) {
+    guess(p.name);
+    tick(700);
+    if (room.phase === 'over') break;
+    guess(p.short);
+    tick(700);
+    assert.equal(lastState(a).lineup.mine.length, players.indexOf(p) + 1);
+    assert.equal(lastState(b).lineup.count, players.indexOf(p) + 1);
+    assert.ok(!JSON.stringify(lastState(b)).includes(p.name));
+  }
+  assert.equal(room.phase, 'over');
+  assert.equal(lastState(b).lineup.theirs.length, 11);
+  assert.equal(lastState(b).result.winner, a.player.id);
+});
+
+test('ilk 11: süre bitince eşitlik, yeni kadro, daha çok doğruyla galibiyet', t => {
+  const { game, room, a, b, tick } = setup(t, 'lineup');
+  const first = room.play.team;
+  tick(3000);
+  tick(90000);
+  assert.equal(lastState(a).result.winner, null);
+  for (const c of [a,b]) game.handle(c, { t: 'next' });
+  assert.notEqual(room.play.team, first);
+  tick(3000);
+  game.handle(b, { t: 'guess', text: room.play.team.players[0].short });
+  tick(90000);
+  assert.equal(lastState(a).result.winner, b.player.id);
+});
+
 // Bilgisayar her modda maçı sonuna kadar götürebilmeli: insan hiç oynamasa da takılan, çöken bir tur olmamalı
 for (const mode of Object.keys(MODES)) {
   test(`bilgisayara karşı ${mode}: maç takılmadan biter`, (t) => {

@@ -15,4 +15,6 @@ import { chain } from './chain.js';
 import { grid } from './grid.js';
 import { wordleClub, wordlePlayer } from './wordle.js';
 
-export const MODES = { classic, country, career, common, chain, grid, wordleClub, wordlePlayer };
+import { lineup } from './lineup.js';
+
+export const MODES = { lineup, classic, country, career, common, chain, grid, wordleClub, wordlePlayer };
