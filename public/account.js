@@ -125,7 +125,7 @@ function renderProfile(p) {
       <h1>${esc(p.name)}</h1>
       <div class="elo-big">
         <b>${p.all.rating}</b>
-        <span>Genel Elo · ${p.all.rated ? `${p.all.rated} dereceli maç, ${p.all.ratedWon} galibiyet${p.rank ? ` · sıralamada ${p.rank}.` : ''}` : 'henüz dereceli maç yok'}</span>
+        <span>Genel Elo · ${p.all.rated ? `${p.all.rated} dereceli maç, ${p.all.ratedWon} galibiyet${p.rank ? ` · ${p.rank}.&nbsp;sırada` : ''}` : 'henüz dereceli maç yok'}</span>
       </div>
       <section>
         <h2>Oyunlar</h2>
@@ -192,7 +192,7 @@ function renderBoard(mode, { rows }) {
       ${back}
       <h1>Sıralama</h1>
       <nav class="mode-pills" aria-label="Oyun">${tabs.map((m) => `<a href="${link(`siralama/${m.id}`)}" ${m.id === mode ? 'aria-current="page"' : ''}>${m.name}</a>`).join('')}</nav>
-      ${rows.length ? `<ol class="table board">${rows.map((r) => `
+      ${rows.length ? `<ol class="table ranking">${rows.map((r) => `
         <li class="table-row ${me.user?.name === r.name ? 'mine' : ''}"><span class="rank">${r.rank}</span><a href="${link(`oyuncu/${r.name}`)}">${esc(r.name)}</a><span class="muted">${r.wins} / ${r.games}</span><b>${r.rating}</b></li>`).join('')}
       </ol>` : '<p class="muted">Bu oyunda henüz dereceli maç yok. Hesabı olan bir arkadaşınla oyna, listeye ilk sen gir.</p>'}
       <p class="muted small">Herkes 1000 puanla başlar. Yalnız iki hesaplı oyuncunun maçı puanı değiştirir; aynı ikilinin 24 saatteki her yeni maçında değişim yarıya iner.</p>

@@ -63,11 +63,15 @@ function kit([a, b, kind], id) {
 // Beyaz ve sarı formada numara koyu yazılır
 const isLight = ([a, , kind]) => kind === 'plain' && [.299, .587, .114].reduce((sum, w, i) => sum + w * parseInt(a.slice(1 + i * 2, 3 + i * 2), 16), 0) > 178;
 
-// Uzun adda ilk isim düşer (Del Piero, van der Sar); kalan da uzunsa yalnız son kelime yazılır
-function label({ short }) {
+// Uzun adda yalnız soyadı yazılır; soyadının parçası olan ekler kalır (Del Piero, van der Sar)
+const PARTICLE = /^(van|der|den|de|del|della|di|da|do|dos|das|von|le|la|el|al|ter|ten)$/i;
+export function label({ short }) {
   if (short.length <= 15) return short;
-  const [, ...rest] = short.split(' ');
-  return rest.length && rest.join(' ').length <= 15 ? rest.join(' ') : short.split(' ').pop();
+  const words = short.split(' ');
+  let from = words.length - 1;
+  while (from > 1 && PARTICLE.test(words[from - 1])) from--;
+  const surname = words.slice(from).join(' ');
+  return surname.length <= 15 ? surname : words.at(-1);
 }
 
 // open(i): forma açık mı; cls(i): adın rengi (tur sonunda kim buldu); fresh: az önce bulunan

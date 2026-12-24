@@ -35,7 +35,9 @@ test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri
 test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes sahanın içindedir', async () => {
   globalThis.document ??= { getElementById: () => null, addEventListener() {} }; // pitch.js tarayıcı yardımcılarını içe aktarır
   globalThis.matchMedia ??= () => ({ matches: false });
-  const { spots } = await import('../public/pitch.js');
+  const { label, spots } = await import('../public/pitch.js');
+  const shown = { 'Edwin van der Sar': 'van der Sar', 'Alessandro Del Piero': 'Del Piero', 'Juan Sebastián Verón': 'Verón', 'Cláudio Taffarel': 'Taffarel', 'Okan Buruk': 'Okan Buruk' };
+  for (const [short, text] of Object.entries(shown)) assert.equal(label({ short }), text, 'uzun adda soyadı ekleriyle kalır');
   for (const t of teams) {
     const at = spots(t.players);
     at.forEach(([x, y], i) => {
