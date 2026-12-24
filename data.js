@@ -3,6 +3,10 @@
 import fs from 'node:fs';
 import { normalize, closeEnough } from './public/normalize.js';
 
+// Kulüplerin çizilen forması: { kulüp kimliği: [ana renk, ikinci renk, desen, (kenar rengi)] }. Desenler public/art.js'te.
+// Rengi bilinmeyen kulüp tabloda yoktur, gri formayla görünür.
+const KITS = JSON.parse(fs.readFileSync(new URL('./data/kits.json', import.meta.url), 'utf8'));
+
 export function loadData(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   // Aynı adı taşıyan iki kulüpten az bilineni ülkesiyle yazılır: "Liverpool FC (Uruguay)"
@@ -57,6 +61,8 @@ export function loadData(file) {
       return this.matchAll(text, candidates, 1)[0] ?? -1;
     },
 
+    kitOf: (id) => KITS[id] ?? null,
+
     // Yazılana uyan adayların ilk `limit` tanesi (aynı soyadını taşıyanlar için)
     matchAll(text, candidates, limit) {
       const input = normalize(text);
@@ -95,8 +101,8 @@ export function loadData(file) {
 
     // İstemciye gönderilen kulüp bilgisi
     clubCard(i) {
-      const { name, country, logo } = clubs[i];
-      return { name, country, logo: logo ?? null };
+      const { id, name, country } = clubs[i];
+      return { name, country, kit: KITS[id] ?? null };
     },
 
     countriesOf(player) {

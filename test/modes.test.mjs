@@ -91,7 +91,7 @@ test('zincir: ortak kulüp yanar, sıra geçer, takılan kaybeder', (t) => {
   game.handle(b, { t: 'say', text: "Samuel Eto'o" });
   assert.equal(room.play.links.length, 1, 'sırası olmayan oynayamaz');
   game.handle(a, { t: 'say', text: 'Lionel Messi' });
-  assert.match(lastState(a).chain.note, /aynı kulüpte oynamadı/);
+  assert.match(lastState(a).chain.note.text, /aynı kulüpte oynamadı/);
   assert.equal(lastState(b).chain.note, null, 'uyarı yalnızca yazana görünür');
   tick(700);
   game.handle(a, { t: 'say', text: "Samuel Eto'o" });
@@ -100,7 +100,7 @@ test('zincir: ortak kulüp yanar, sıra geçer, takılan kaybeder', (t) => {
   assert.equal(s.chain.turn, b.player.id);
   assert.equal(s.chain.clubs.filter((c) => !c.open).length, 1, 'bağı kuran kulüp yanmalı');
   game.handle(b, { t: 'say', text: 'Wesley Sneijder' });
-  assert.match(lastState(b).chain.note, /zaten söylendi|ortak kulüp yandı/);
+  assert.match(lastState(b).chain.note.text, /zaten söylendi/);
   tick(20_000);
   s = lastState(a);
   assert.equal(s.result.reason, 'stuck');
@@ -116,6 +116,43 @@ function rigBoard(room) {
   Object.assign(room.play, { rows, cols, answers });
   return answers.map((list) => list.map((i) => data.players[i].name));
 }
+
+test('zincir: tek kulüplü ünlüler kabul edilir, kulüpleri yeniden açılır', (t) => {
+  const { game, a, b, room, tick } = setup(t, 'chain');
+  tick(3_000);
+  for (const [first, said, clubs] of [['Gabriel Batistuta', 'Francesco Totti', 1], ['Zlatan Ibrahimović', 'Paolo Maldini', 1], ['Neymar', 'Carles Puyol', 1]]) {
+    room.play.links = [{ player: player(first), club: null, by: null }];
+    room.play.used = new Set([player(first)]);
+    room.play.burned = new Set();
+    room.play.turn = a.player.id;
+    game.handle(a, { t: 'say', text: said });
+    const { chain } = lastState(b);
+    assert.equal(chain.name, said, lastState(a).chain.note?.text);
+    assert.equal(chain.reopened, true);
+    assert.equal(chain.clubs.filter((c) => c.open).length, clubs);
+    tick(700);
+  }
+});
+
+test('zincir: kabul edilen her isimden sonra söylenebilecek biri kalır', (t) => {
+  const { game, a, b, room, tick } = setup(t, 'chain');
+  tick(3_000);
+  let said = 0;
+  for (let n = 0; n < 400; n++) {
+    if (room.phase !== 'chain') break;
+    if (room.play.links.length > 30) { room.play.links = room.play.links.slice(-1); room.play.used = new Set([room.play.links[0].player]); }
+    const now = room.play.links.at(-1).player;
+    // Zoru dene: aynı kulüplerden en az bilinen isimler
+    const mates = data.players[now].clubs.filter((c) => !room.play.burned.has(c)).flatMap((c) => data.playersOf(c)).filter((i) => !room.play.used.has(i));
+    assert.ok(mates.length, `${data.players[now].name}: söylenecek kimse kalmadı`);
+    const c = room.play.turn === a.player.id ? a : b;
+    const before = room.play.links.length;
+    game.handle(c, { t: 'say', text: data.players[mates[(n * 7919) % mates.length]].name });
+    if (room.play.links.length > before) said++;
+    tick(700);
+  }
+  assert.ok(said > 100, `kabul edilen: ${said}`);
+});
 
 test('xox: doğru cevap kutuyu alır, yanlış sırayı geçirir, üçleyen kazanır', (t) => {
   const { game, a, b, room, tick } = setup(t, 'grid', { target: 1 });
@@ -254,53 +291,94 @@ test('soru üretici: her soru kendi kuralını sağlar', () => {
   }
 });
 
-test('ilk 11: oyuncuların cevapları özel, tekrara puan yok ve 11’de tur biter', t => {
+// Formayı seçip soyadını yazar
+const letters = (game, c, shirt, word) => game.handle(c, { t: 'letters', shirt, word });
+
+test('ilk 11: soyadı harf harf aranır, denemeler ve isimler rakibe sızmaz, 11’de tur biter', (t) => {
   const { game, room, a, b, tick } = setup(t, 'lineup');
-  const players = room.play.team.players;
-  const guess = text => game.handle(a, { t: 'guess', text });
-  guess(players[0].name);
+  const { words, team } = room.play;
+  letters(game, a, 0, words[0]);
   tick(3000);
-  assert.deepEqual(lastState(a).lineup.mine, []);
-  assert.equal(lastState(a).duration, 90000);
-  for (const p of players) {
-    guess(p.name);
-    tick(700);
-    if (room.phase === 'over') break;
-    guess(p.short);
-    tick(700);
-    assert.equal(lastState(a).lineup.mine.length, players.indexOf(p) + 1);
-    assert.equal(lastState(b).lineup.count, players.indexOf(p) + 1);
-    assert.ok(!JSON.stringify(lastState(b)).includes(p.name));
-  }
+  assert.deepEqual(lastState(a).lineup.mine, [], 'geri sayımda yazılan sayılmaz');
+  assert.equal(lastState(a).duration, 180000);
+  assert.deepEqual(lastState(a).lineup.players.map((p) => [p.length, p.name]), words.map((w) => [w.length, undefined]), 'yalnız harf sayısı görünür');
+  words.forEach((w, i) => {
+    if (room.phase === 'over') return;
+    letters(game, a, i, w);
+    if (i === words.length - 1) return;
+    letters(game, a, i, w);
+    const mine = lastState(a).lineup, theirs = lastState(b).lineup;
+    assert.equal(mine.mine.length, i + 1, 'aynı isim iki kez sayılmaz');
+    assert.deepEqual(mine.tries[i], [{ word: w, marks: 'g'.repeat(w.length) }]);
+    assert.equal(theirs.count, i + 1);
+    assert.ok(theirs.tries.every((r) => r.length === 0) && !JSON.stringify(lastState(b)).includes(team.players[i].name));
+    assert.equal(theirs.theirs, undefined);
+  });
   assert.equal(room.phase, 'over');
   assert.equal(lastState(b).lineup.theirs.length, 11);
   assert.equal(lastState(b).result.winner, a.player.id);
+  assert.deepEqual(lastState(b).rounds, [{ winner: a.player.id, title: team.team, sub: `${team.game}, ${team.date.slice(0, 4)}`, found: { [a.player.id]: 11, [b.player.id]: 0 } }]);
 });
 
-test('ilk 11: süre bitince eşitlik, yeni kadro, daha çok doğruyla galibiyet', t => {
+test('ilk 11: forma başına 6 deneme; kısa, tekrar ve futbolcu olmayan kelime hakkı yakmaz', (t) => {
+  const { game, room, a, tick } = setup(t, 'lineup');
+  tick(3_000);
+  const i = room.play.words.findIndex((w) => w.length >= 5 && w.length <= 8);
+  const word = room.play.words[i];
+  const rows = () => lastState(a).lineup.tries[i];
+  letters(game, a, i, word.slice(1));
+  assert.match(lastError(a), /harfli bir soyadı yaz/);
+  letters(game, a, i, 'q'.repeat(word.length));
+  assert.match(lastError(a), /futbolcu bulunamadı/);
+  assert.equal(rows().length, 0);
+  const others = puzzles.wordPool('player', word.length).filter((w) => w !== word).slice(0, 6);
+  letters(game, a, i, others[0]);
+  letters(game, a, i, others[0]);
+  assert.match(lastError(a), /zaten denedin/);
+  assert.deepEqual(rows(), [{ word: others[0], marks: scoreWord(others[0], word) }]);
+  for (const w of others.slice(1)) letters(game, a, i, w);
+  assert.equal(rows().length, 6);
+  letters(game, a, i, word);
+  assert.ok(!lastState(a).lineup.mine.includes(i), 'hak bitince doğru isim de sayılmaz');
+  for (const shirt of [-1, 11, 1.5, '0', null]) letters(game, a, shirt, word);
+  assert.equal(room.phase, 'lineup');
+});
+
+test('ilk 11: süre bitince eşitlik, yeni kadro, daha çok doğruyla galibiyet', (t) => {
   const { game, room, a, b, tick } = setup(t, 'lineup');
   const first = room.play.team;
   tick(3000);
-  tick(90000);
+  tick(180000);
   assert.equal(lastState(a).result.winner, null);
-  for (const c of [a,b]) game.handle(c, { t: 'next' });
+  for (const c of [a, b]) game.handle(c, { t: 'next' });
   assert.notEqual(room.play.team, first);
   tick(3000);
-  game.handle(b, { t: 'guess', text: room.play.team.players[0].short });
-  tick(90000);
+  letters(game, b, 0, room.play.words[0]);
+  tick(180000);
   assert.equal(lastState(a).result.winner, b.player.id);
 });
 
-test('ilk 11: not yalnız yazana gider; istemci yeni yanlışı sırasından ayırır', (t) => {
+test('ilk 11: bütün hakları biten beklemez, ikisi de bitirince tur kapanır', (t) => {
   const { game, room, a, b, tick } = setup(t, 'lineup');
   tick(3_000);
-  assert.equal(lastState(a).lineup.note, null);
-  const say = (text) => { tick(700); game.handle(a, { t: 'guess', text }); return lastState(a).lineup.note; };
-  assert.deepEqual(say('Xqzwk Jjqx'), { text: 'Xqzwk Jjqx bu ilk 11’de yok.', ok: false, n: 1 });
-  assert.deepEqual(say('Xqzwk Jjqx'), { text: 'Xqzwk Jjqx bu ilk 11’de yok.', ok: false, n: 2 });
-  const p = room.play.team.players[0];
-  assert.deepEqual(say(p.name), { text: `${p.no} numara ${p.name}`, ok: true, n: 3 });
-  assert.equal(lastState(b).lineup.note, null);
+  const { words, tries, found } = room.play;
+  const spend = (c) => words.forEach((w, i) => { if (i) tries.get(c.player)[i] = Array.from({ length: 6 }, () => ({ word: '', marks: '' })); });
+  spend(a);
+  letters(game, a, 0, words[0]);
+  assert.ok(lastState(a).deadline - Date.now() <= 45_000, 'rakibin süresi kısalır');
+  spend(b);
+  letters(game, b, 0, words[0]);
+  assert.equal(lastState(a).result.reason, 'lineup');
+  assert.equal(lastState(a).result.winner, null);
+  assert.equal(found.get(b.player).size, 1);
+});
+
+test('ilk 11: bilgisayar isim bulur', (t) => {
+  const { room, a, tick } = setup(t, 'lineup', { bot: true, level: 'hard' });
+  tick(3_000);
+  tick(60_000);
+  assert.ok(lastState(a).lineup.count >= 2);
+  assert.ok(['lineup', 'over'].includes(room.phase));
 });
 
 // Sonuç ekranı kalan oyuncuya çıkanın adını, skorunu ve bulduklarını göstermeye devam etmeli

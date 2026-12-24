@@ -5,6 +5,7 @@
 //   view(room, me)          : oyuncuya özel ek görünüm (gizli bilgi buradan sızmamalı)
 //   playerView(room, p, me) : oyuncu satırına eklenecek alanlar
 //   result(room)            : tur bitince gösterilecekler
+//   summary(room)           : maç sonundaki tur listesinin satırı { title, sub, answers?, found? }
 //   bot(room, bot, brain)   : bilgisayar rakibin bu fazda ne yapacağı
 // Tur durumu room.play, maç boyunca süren durum room.match içinde tutulur.
 

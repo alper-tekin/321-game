@@ -150,7 +150,7 @@ class Room {
     this.players = [];
     this.mode = 'classic'; // bkz. modes/index.js
     this.level = DEFAULT_LEVEL; // bilgisayar rakibin zorluğu
-    this.phase = 'lobby'; // lobby | pick | countdown | guess | chain | grid | wordle | result | over
+    this.phase = 'lobby'; // lobby | pick | countdown | guess | chain | grid | wordle | lineup | result | over
     this.target = this.game.defaultTarget;
     this.match = {}; // maç boyunca süren mod durumu (kullanılmış takımlar, sorulmuş sorular)
     this.round = 0;
@@ -419,6 +419,7 @@ class Room {
     this.winningGuess = guess;
     this.endReason = reason;
     if (winner) winner.score++;
+    (this.match.rounds ??= []).push({ winner: this.roundWinner, ...this.game.summary?.(this) });
     const champion = this.players.find((p) => p.score >= this.target);
     if (champion) this.finishMatch(champion); // "Son maçlar" (bilgisayar maçları hariç) ve hesap kaydı
     this.setPhase(champion ? 'over' : 'result', null);
@@ -518,6 +519,7 @@ class Room {
             ...(forfeit ? { forfeit: this.forfeited } : this.game.result(this)),
           }
         : null,
+      rounds: this.phase === 'over' ? this.match.rounds ?? [] : undefined, // oynanan turların özeti
       // Maç bitince: { [oyuncu id]: { rated, rating, delta, modeRating, modeDelta, badges } }, kayıt sürerken { pending }
       outcome: this.phase === 'over' ? this.outcome : null,
     };

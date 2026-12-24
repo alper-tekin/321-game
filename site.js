@@ -27,7 +27,7 @@ function securityHeaders(req) {
       `script-src 'self' ${INLINE}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       'font-src https://fonts.gstatic.com',
-      "img-src 'self' data: https://thumb.wikimedia.org https://upload.wikimedia.org",
+      "img-src 'self' data:",
       `connect-src 'self' ws://${host} wss://${host}`,
       "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
     ].join('; '),
@@ -42,7 +42,7 @@ export function createSite({ data, accounts = null, log = console, graceMs } = {
   const getAccounts = () => Promise.resolve(accounts).catch(() => null);
 
   // Takım seçimi için istemciye gönderilen liste. Seçim Wikidata kimliğiyle yapılır, veri yenilense de kaymaz.
-  const clubsJson = JSON.stringify(data.clubs.map((c) => [c.id, c.name, c.country, c.aliases, c.logo ?? null]));
+  const clubsJson = JSON.stringify(data.clubs.map((c) => [c.id, c.name, c.country, c.aliases, data.kitOf?.(c.id) ?? null]));
   // Tahmin kutusundaki isim önerileri için oyuncu isimleri (popülerlik sırasıyla).
   // Liste TÜM oyuncu havuzudur; hangi isimlerin geçerli cevap olduğunu ele vermez.
   const playersJson = JSON.stringify([...new Set(data.players.map((p) => p.name))]);

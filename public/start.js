@@ -1,28 +1,34 @@
-// Giriş ve oda tek ekrandır: 3 oyununu seç, 2 rakibini seç, 1 başla. Yanda seçilen oyunun bir turu oynar.
+// Giriş (oyun, rakip, ad) ve oda (kod, iki oyuncu, ayarlar) ekranları.
 
-import { $, answerForm, app, bindAnswerForm, esc, fill, toast } from './ui.js';
-import { LEVELS, MODES, modeOf } from './modes.js';
-import { bindSample, playSample } from './stage.js';
+import { $, esc, fill, frame, nameTag, onAction, setClass, toast } from './ui.js';
+import { HEADLINE, LEVELS, MODES, modeOf } from './modes.js';
+import { PICTURES, emptyShirt, nameShirt } from './art.js';
+import { THEME, gameList, toolbar } from './shell.js';
+import { accountButtons } from './account.js';
+import { sample } from './stage.js';
 
-let tools; // app.js'ten gelir: store, send, create, join
+let tools; // app.js'ten gelir: store, send, create, join, user
 let room;  // odadaysak sunucudaki durum, girişteysek null
 const pick = {}; // girişteki seçimler: mode, rival ('friend' | 'bot' | 'code'), level
+let shared = null; // davet linki bu oda için kopyalandı
+let typed = null; // yazılmakta olan ad: panel yeniden çizilirse kaybolmasın
 
 let invited = new URLSearchParams(location.search).get('oda') || ''; // davet linkindeki oda; girilince ya da oda yoksa silinir
-const isBot = () => (room ? room.players.some((p) => p.bot) : pick.rival === 'bot');
-const isHost = () => !room || room.host === room.you;
-const other = () => room?.players.find((p) => p.id !== room.you);
-const current = () => (room ? room.mode : pick.mode);
 
 export function renderStart(state, given) {
   tools = given;
   room = state;
-  if (room) invited = '';
-  pick.mode ??= MODES.some((m) => m.id === tools.store.get('mode')) ? tools.store.get('mode') : 'grid';
-  pick.rival ??= tools.store.get('rival') === 'bot' ? 'bot' : 'friend';
-  pick.level ??= LEVELS.some(([id]) => id === tools.store.get('level')) ? tools.store.get('level') : 'medium';
-  if (!$('.start')) build();
-  draw();
+  const { store } = tools;
+  pick.mode ??= MODES.some((m) => m.id === store.get('mode')) ? store.get('mode') : 'classic';
+  pick.rival ??= store.get('rival') === 'bot' ? 'bot' : 'friend';
+  pick.level ??= LEVELS.some(([id]) => id === store.get('level')) ? store.get('level') : 'medium';
+  typed ??= store.get('name') || '';
+  if (room) { invited = ''; drawRoom(); } else drawHome();
+}
+
+// Hesap ekranından oyun seçerek dönülünce
+export function chooseMode(mode) {
+  pick.mode = mode;
 }
 
 // Davet edilen oda kapanmış ya da doluysa normal giriş açılır
@@ -30,123 +36,104 @@ export function dropInvite() {
   if (!invited) return;
   invited = '';
   history.replaceState(null, '', '/');
-  draw();
+  drawHome();
 }
 
-function build() {
-  app.innerHTML = `
-    <div class="start">
-      <header class="start-head"><p class="brand">3<i>·</i>2<i>·</i>1</p><h1 id="say" aria-live="polite"></h1></header>
-      <section class="stage" aria-label="Örnek tur">
-        <p class="stage-line" id="rule"></p>
-        <div class="scene" id="scene"></div>
-        ${answerForm('')}
-        <p class="note-line" id="stage-note" role="status"></p>
-      </section>
-      <div class="steps">
-        <div class="step" id="step3"><span class="digit" aria-hidden="true">3</span><div><div id="games"></div><p id="brief" aria-live="polite"></p></div></div>
-        <div class="step" id="step2"><span class="digit" aria-hidden="true">2</span><div id="rival"></div></div>
-        <div class="step" id="step1"><span class="digit" aria-hidden="true">1</span><div id="go"></div></div>
-      </div>
-      <section class="recent" id="recent" hidden><h2>Son maçlar</h2><div class="match-list" id="recent-list"></div></section>
-    </div>`;
-  bindSample(bindAnswerForm);
-  $('.steps').addEventListener('click', onClick);
-  $('.steps').addEventListener('submit', onSubmit);
-}
+const group = (cls, act, label, options, value) => `<div class="${cls}" role="group" aria-label="${label}">${options.map(([v, text]) => `<button type="button" data-do="${act}" data-v="${v}" aria-pressed="${v === value}">${text}</button>`).join('')}</div>`;
 
-const segment = (key, label, options, value) => `
-  <div class="segment" role="group" aria-label="${label}">${options.map(([v, text]) => `<button type="button" data-${key}="${v}" aria-pressed="${v === value}">${text}</button>`).join('')}</div>`;
+// ---------- Giriş ----------
 
-function draw() {
-  const mode = modeOf(current());
-  const rival = other();
-  const full = !!rival;
-  app.querySelector('.start').dataset.step = room ? (full ? '1' : '2') : '0';
-  $('.start').classList.toggle('in-room', !!room);
-  $('.start').classList.toggle('by-code', !room && pick.rival === 'code'); // oyunu odayı açan seçer
+function drawHome() {
+  const mode = modeOf(pick.mode);
+  setClass(`e-giris ${invited ? 'd-davet' : ''}`);
+  document.body.dataset.rakip = invited ? 'davet' : { friend: 'arkadas', bot: 'bot', code: 'kod' }[pick.rival];
+  gameList(mode.id, (id) => choose({ mode: id }), { off: !!invited });
+  toolbar([accountButtons.board(), THEME, accountButtons.person()]);
+  sample(mode.id);
 
-  fill('#say', !room
-    ? (invited ? 'Arkadaşın seni maça çağırdı' : 'Arkadaşınla futbol bilgisi maçı yap')
-    : !isHost() ? `${esc(rival?.name)} başlatınca maç açılır`
-    : isBot() ? 'Sıradaki oyunu seç'
-    : full ? `${esc(rival.name)} geldi, maçı başlat` : 'Kodu arkadaşına gönder');
-
-  // 3: oyun
-  $('#step3').hidden = !room && !!invited;
-  fill('#games', isHost()
-    ? `<div class="games" role="group" aria-label="Oyun">${MODES.map((m) => `<button type="button" data-mode="${m.id}" aria-pressed="${m.id === mode.id}">${m.name}</button>`).join('')}</div>`
-    : `<p class="chosen">${mode.name}</p>`);
-
-  fill('#brief', mode.brief); // telefonda seçili oyunun altında tek satır
-
-  // 2: rakip
-  $('#step2').hidden = !room && !!invited;
-  fill('#rival', !room
-    ? `<div class="pair" role="group" aria-label="Rakip">
-         ${[['friend', 'Arkadaş'], ['bot', 'Bilgisayar'], ['code', 'Kodum var']].map(([id, text]) => `<button type="button" data-rival="${id}" aria-pressed="${pick.rival === id}">${text}</button>`).join('')}
-       </div>${isBot() ? segment('level', 'Bilgisayarın seviyesi', LEVELS, pick.level) : ''}`
-    : isBot() ? `<div class="target"><span>Bilgisayar</span>${segment('level', 'Bilgisayarın seviyesi', LEVELS, room.level)}</div>`
-    : full ? `<p class="chosen">${esc(rival.name)}${rival.elo ? ` <small class="elo-tag">${rival.elo}</small>` : ''}</p>${room.rated ? '<p class="rated-note">Elo maçı: ikinizin de hesabı var</p>' : ''}`
-    : `<p class="code-line"><b>${room.code}</b><span class="status-line"><span class="spinner"></span>Rakip bekleniyor</span></p>`);
-
-  // 1: başla
-  const name = tools.store.get('name') || '';
+  const bot = !invited && pick.rival === 'bot';
   // Hesapla girildiyse ad sorulmaz: oyuncu hesabın adıyla oynar
-  const nameField = tools.user ? '' : `<input id="name" maxlength="16" autocomplete="nickname" placeholder="Adın" aria-label="Adın" value="${esc(name)}">`;
-  const target = room && isHost() ? `<div class="target"><span>Kaç puanda bitsin?</span>${segment('target', 'Kaç puanda bitsin?', room.targets.map((n) => [n, n]), room.target)}</div>` : '';
-  fill('#go', room
-    ? (!isHost() ? `<p class="status-line left"><span class="spinner"></span>${room.target} puana ulaşan kazanır</p>`
-      : `${target}<button type="button" class="primary full" data-do="${full ? 'start' : 'share'}">${full ? 'Maçı başlat' : `Davet linkini ${navigator.share ? 'gönder' : 'kopyala'}`}</button>`)
-    : invited ? `<form>${nameField}<input type="hidden" id="code" value="${esc(invited)}"><button class="primary">Odaya gir</button></form>`
-    : pick.rival === 'code' ? `<form>${nameField}<input id="code" class="code" inputmode="numeric" maxlength="4" placeholder="Kod" aria-label="Oda kodu"><button class="primary">Katıl</button></form>`
-    : isBot() ? '<form><button class="primary full">Maçı başlat</button></form>'
-    : `<form>${nameField}<button class="primary${nameField ? '' : ' full'}">Arkadaşını çağır</button></form>`);
-
-  if ($('.stage').dataset.mode !== mode.id) {
-    $('.stage').dataset.mode = mode.id;
-    fill('#rule', mode.line);
-    playSample(mode.id);
-  }
-  $('#recent').hidden = !!room || !$('#recent-list').childElementCount;
+  const name = tools.user || bot ? '' : `<input name="ad" value="${esc(typed)}" placeholder="Adın" aria-label="Adın" maxlength="16" autocomplete="nickname">`;
+  const code = !invited && pick.rival === 'code' ? '<input name="kod" placeholder="Kod" aria-label="Oda kodu" inputmode="numeric" maxlength="4" autocomplete="off">' : '';
+  fill('.panel', `<h1>${invited ? 'Arkadaşın seni maça çağırdı' : HEADLINE}</h1>
+    <p class="oyun-tarif" aria-live="polite">${invited ? `Oda kodu ${esc(invited)}. Oyunu odayı kuran seçer.` : mode.brief}</p>
+    ${group('rakip', 'rival', 'Rakip', [['friend', 'Arkadaş'], ['bot', 'Bilgisayar'], ['code', 'Kodum var']], pick.rival)}
+    ${group('seviye', 'level', 'Bilgisayarın seviyesi', LEVELS, pick.level)}
+    <form class="basla" id="basla">${name}${code}<button class="ana">${invited || code ? 'Odaya gir' : bot ? 'Maçı başlat' : 'Arkadaşını çağır'}</button></form>`);
 }
 
 function choose(change) {
   if (room) return tools.send({ t: 'settings', ...change });
   Object.assign(pick, change);
-  for (const [k, v] of Object.entries(change)) tools.store.set(k, v);
-  draw();
+  for (const [k, v] of Object.entries(change)) if (v !== 'code') tools.store.set(k, v);
+  drawHome();
+}
+
+document.addEventListener('input', (e) => { if (e.target.matches('#basla [name=ad]')) typed = e.target.value; });
+
+// Tek ana düğme: seçime göre odaya katılır, maçı başlatır ya da oda açar
+document.addEventListener('submit', (e) => {
+  if (!e.target.matches('#basla')) return;
+  e.preventDefault();
+  const bot = !invited && pick.rival === 'bot';
+  const nameBox = $('#basla [name=ad]'), codeBox = $('#basla [name=kod]');
+  const name = nameBox?.value.trim() || tools.user?.name || (bot && (typed.trim() || 'Oyuncu'));
+  if (!name) { toast('Adını yaz.'); return nameBox.focus(); }
+  if (nameBox) tools.store.set('name', name);
+  const code = invited || codeBox?.value.trim();
+  if (code === undefined) return tools.create({ name, bot, mode: pick.mode, level: pick.level });
+  if (!/^\d{4}$/.test(code)) {
+    toast('4 haneli oda kodunu yaz.');
+    if (invited) dropInvite(); // bozuk davet linki
+    return codeBox?.focus();
+  }
+  tools.join(name, code);
+});
+
+// ---------- Oda ----------
+
+function drawRoom() {
+  const mode = modeOf(room.mode);
+  const me = room.players.find((p) => p.id === room.you), rival = room.players.find((p) => p.id !== room.you);
+  const host = room.host === room.you, bot = !!rival?.bot;
+  const stage = !rival ? 'bekle' : !host ? 'misafir' : bot ? 'bot' : 'geldi';
+  delete document.body.dataset.rakip;
+  setClass(`e-oda d-${stage}`);
+  gameList(mode.id, (id) => choose({ mode: id }), { off: !host });
+  toolbar([THEME, ['leave', 'Odadan çık', 'leave']]);
+  frame(`oda:${room.code}`, '<h1 class="sor" id="sor" aria-live="polite"></h1><div class="alan oda"><div class="k" id="benim"></div><div class="k b" id="onun"></div><div id="alt"></div></div>');
+  fill('#sor', { bekle: 'Kodu arkadaşına gönder', geldi: `${esc(rival?.name)} geldi, maçı başlat`, misafir: `${esc(rival?.name)} başlatınca maç açılır`, bot: 'Sıradaki oyunu seç' }[stage]);
+
+  const side = (p, mine) => `${nameShirt(p.name, mine)}${nameTag(p.name)}${p.elo ? `<small>${p.elo} Elo</small>` : ''}`;
+  fill('#benim', side(me, true));
+  fill('#onun', rival ? side(rival, false) : `${emptyShirt()}<span class="ad">Arkadaşın</span>`);
+  $('#onun').className = `k b ${rival && !bot ? 'geldi' : ''}`;
+  $('#alt').className = rival ? 'kural' : 'kod';
+  fill('#alt', rival ? `${PICTURES[mode.id]}<p>${mode.rule}</p>` : `<b>${room.code}</b><span role="status">${shared === room.code ? 'Link kopyalandı, arkadaşın bekleniyor' : 'Arkadaşın bekleniyor'}</span>`);
+
+  fill('.panel', `<h1>${mode.name}</h1><p class="oyun-tarif">${mode.brief}</p>${room.rated ? '<p class="elo-not">Elo maçı: ikinizin de hesabı var</p>' : ''}${host
+    ? `<div class="puan oda-dar"><span>Kaç puanda bitsin?</span>${group('secenek sayi', 'target', 'Kaç puanda bitsin?', room.targets.map((n) => [n, n]), room.target)}</div>${bot ? group('secenek', 'level', 'Bilgisayarın seviyesi', LEVELS, room.level) : ''}
+       <button type="button" class="ana" data-do="${rival ? 'start' : 'share'}">${rival ? 'Maçı başlat' : `Davet linkini ${navigator.share ? 'gönder' : 'kopyala'}`}</button>`
+    : `<p class="bekle">${room.target} puana ulaşan kazanır</p>`}`);
 }
 
 async function share() {
-  const url = `${location.origin}/?oda=${room.code}`;
+  const { code } = room;
+  const url = `${location.origin}/?oda=${code}`;
   try {
-    if (navigator.share) await navigator.share({ title: '3-2-1', text: `Oda kodu: ${room.code}`, url });
-    else { await navigator.clipboard.writeText(url); toast('Link kopyalandı, arkadaşına gönder.'); }
-  } catch {}
+    if (navigator.share) return await navigator.share({ title: '3-2-1', text: `Oda kodu: ${code}`, url });
+    await navigator.clipboard.writeText(url);
+    shared = code;
+    if (room?.code === code && room.phase === 'lobby') drawRoom();
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(`Link kopyalanamadı. Oda kodu: ${code}`);
+  }
 }
 
-function onClick(e) {
-  const b = e.target.closest('button');
-  if (!b) return;
-  const { mode, rival, level, target } = b.dataset;
-  if (mode) choose({ mode });
-  else if (rival) choose({ rival });
-  else if (level) choose({ level });
-  else if (target) choose({ target: Number(target) });
-  else if (b.dataset.do === 'start') tools.send({ t: 'start' });
-  else if (b.dataset.do === 'share') share();
-}
-
-// Girişteki tek ana düğme: seçime göre odaya katılır, maçı başlatır ya da oda açar
-function onSubmit(e) {
-  e.preventDefault();
-  const bot = !invited && isBot();
-  const name = $('#name')?.value.trim() || tools.user?.name || (bot && (tools.store.get('name') || 'Oyuncu'));
-  if (!name) { toast('Adını yaz.'); return $('#name').focus(); }
-  if (!bot && $('#name')) tools.store.set('name', name);
-  if (!$('#code')) return tools.create({ name, bot, mode: pick.mode, level: pick.level });
-  const code = $('#code').value.trim();
-  if (!/^\d{4}$/.test(code)) { toast('4 haneli oda kodunu yaz.'); return $('#code').focus(); }
-  tools.join(name, code);
-}
+onAction({
+  rival: (v) => choose({ rival: v }),
+  level: (v) => choose({ level: v }),
+  target: (v) => choose({ target: Number(v) }),
+  start: () => tools.send({ t: 'start' }),
+  share,
+});

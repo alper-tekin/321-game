@@ -1,5 +1,6 @@
 // Zincir: sırayla oynanır. Söylenen futbolcu, bir öncekiyle AÇIK bir kulüpte ortak olmalı; bağı kuran
-// kulüp yanar ve bir daha kullanılamaz. Süresi içinde bulamayan turu kaybeder.
+// kulüp yanar ve bir daha kullanılamaz. Söylenen futbolcunun tanınan açık kulübü kalmazsa (tek kulüplü Totti, Maldini)
+// kulüpleri yeniden açılır: doğru cevap hep geçerlidir. Süresi içinde bulamayan turu kaybeder.
 
 const MAX_LINKS = 40; // buraya gelen tur berabere biter
 const DOOR_FAME = 20; // "açık kapı" sayılması için kulüpte bu kadar bilinen…
@@ -35,32 +36,40 @@ const sharedOpen = (room, player) => openClubs(room, current(room.play)).filter(
 // Bağı en ünlü ortak kulüp kurar: ünlü kulüpler erken yanınca tur kısalır
 const linkClub = (room, player) => sharedOpen(room, player).sort((a, b) => room.puzzles.fame(b) - room.puzzles.fame(a))[0];
 
-// Rakibin önünü kapatan isim kabul edilmez: söylenen oyuncunun açık ve tanınmış bir kulübü kalmalı
-function leavesDoor(room, player) {
-  const link = linkClub(room, player);
-  return openClubs(room, player).some((c) => c !== link
-    && room.data.playersOf(c).filter((i) => i !== player && !room.play.used.has(i) && room.data.players[i].pop >= DOOR_FAME).length >= DOOR_MIN);
+const left = (room, player, club, fame = 0) => room.data.playersOf(club).filter((i) => i !== player && !room.play.used.has(i) && room.data.players[i].pop >= fame);
+const isDoor = (room, player, club) => left(room, player, club, DOOR_FAME).length >= DOOR_MIN;
+
+// Kapı kalmadıysa yeniden açılacak kulüpler: önce bağı kuran dışındakiler, onlar da yetmezse hepsi
+function reopened(room, player, link) {
+  const { clubs } = room.data.players[player];
+  if (clubs.some((c) => !room.play.burned.has(c) && isDoor(room, player, c))) return [];
+  const others = clubs.filter((c) => c !== link);
+  return others.some((c) => isDoor(room, player, c)) ? others : clubs;
 }
+
+// Kulüplerinde söylenmemiş kimse kalmayan futbolcudan sonra oynanamaz
+const playable = (room, player) => room.data.players[player].clubs.some((c) => left(room, player, c).length);
 
 function say(room, player, { text }) {
   if (room.phase !== 'chain' || room.play.turn !== player.id) return;
   text = room.readText(player, text);
   if (!text) return;
   const { data, play } = room;
-  // Aynı soyadı taşıyan birkaç kişi varsa zinciri koparmayan ilki sayılır
-  const hits = data.matchAll(text, candidates(room), 10);
-  const hit = hits.find((i) => leavesDoor(room, i));
+  // Tam yazılan ad, ona benzeyen daha ünlü bir addan önce gelir (Scotti ile Totti)
+  const known = candidates(room);
+  const exact = data.lookup(text);
+  const hit = known.includes(exact) && playable(room, exact) ? exact : data.matchAll(text, known, 10).find((i) => playable(room, i));
   if (hit === undefined) {
-    play.note = {
-      by: player.id,
-      text: hits.length ? `${data.players[hits[0]].name} seçilirse zincir kopar: tanınmış açık kulübü kalmıyor.` : whyNot(room, text),
-    };
+    play.note = { by: player.id, n: (play.note?.n ?? 0) + 1, ...whyNot(room, text) };
     return room.broadcast();
   }
   const club = linkClub(room, hit);
   play.links.push({ player: hit, club, by: player.id });
   play.burned.add(club);
   play.used.add(hit);
+  const again = reopened(room, hit, club);
+  again.forEach((c) => play.burned.delete(c));
+  play.reopened = again.length > 0;
   play.note = null;
   if (play.links.length > MAX_LINKS) return room.endRound(null, 'chainLimit');
   play.turn = room.opponent(player).id;
@@ -72,19 +81,19 @@ function whyNot(room, text) {
   const known = data.lookup(text);
   const now = data.players[current(play)];
   const p = data.players[known];
-  if (!p) return `“${text}” bulunamadı.`;
-  if (play.used.has(known)) return `${p.name} bu turda zaten söylendi.`;
-  const burned = p.clubs.filter((c) => now.clubs.includes(c));
-  return burned.length
-    ? `${p.name} ile ortak kulüp yandı: ${burned.map((c) => data.clubName(c)).join(', ')}.`
-    : `${p.name} ile ${now.name} verilere göre aynı kulüpte oynamadı.`;
+  if (!p) return { name: text, text: 'Böyle bir futbolcu bulunamadı' };
+  const say = (line) => ({ name: p.name, text: line });
+  if (play.used.has(known)) return say('Bu turda zaten söylendi');
+  const shared = p.clubs.filter((c) => now.clubs.includes(c));
+  if (shared.some((c) => !play.burned.has(c))) return say('Kulüplerinde söylenmemiş futbolcu kalmadı');
+  return say(shared.length ? `Ortak kulüpleri bu turda kullanıldı: ${shared.map((c) => data.clubName(c)).join(', ')}` : `${now.name} ile aynı kulüpte oynamadı`);
 }
 
 function bot(room, me, brain) {
   if (room.phase !== 'chain' || room.play.turn !== me.id) return;
   if (brain.stuck(room.play.links.length)) return; // aklına gelmedi: süresi dolacak
   const known = candidates(room).slice(0, 300).filter((i) => brain.knows(room.data.players[i]));
-  const good = brain.shuffle(known).find((i) => leavesDoor(room, i));
+  const good = brain.shuffle(known).find((i) => playable(room, i));
   if (good === undefined) return;
   room.after(brain.wait(2_500, 7_000), () => say(room, me, { text: room.data.players[good].name }));
 }
@@ -105,15 +114,17 @@ export const chain = {
         clubs: now.clubs.map((c) => ({ ...data.clubCard(c), open: !play.burned.has(c) })),
         links: play.links.slice(-12).map((l) => ({ name: data.players[l.player].name, club: l.club === null ? null : data.clubName(l.club), by: l.by })),
         total: play.links.length - 1,
-        note: play.note?.by === me.id ? play.note.text : null,
+        reopened: !!play.reopened, // son söylenenin kulüpleri yeniden açıldı
+        note: play.note?.by === me.id ? { n: play.note.n, name: play.note.name, text: play.note.text } : null,
       },
     };
   },
+  summary: ({ play, data }) => ({ title: `${(play.links?.length ?? 1) - 1} halka`, sub: (play.links ?? []).slice(-3).map((l) => data.players[l.player].name).join(', ') }),
   // Takılınan yerde söylenebilecek en bilinen isimler
   result(room) {
     const options = [];
     for (const i of candidates(room)) {
-      if (leavesDoor(room, i)) options.push(room.data.players[i].name);
+      if (playable(room, i)) options.push(room.data.players[i].name);
       if (options.length === 6) break;
     }
     return { reveal: { options, total: room.play.links.length - 1 } };

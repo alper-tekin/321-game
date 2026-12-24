@@ -17,7 +17,7 @@ const data = {
   clubCountryPlayers: () => [],
   commonPlayers: () => [],
   clubName: (i) => data.clubs[i]?.name,
-  clubCard: (i) => ({ name: data.clubs[i].name, country: 'Türkiye', logo: null }),
+  clubCard: (i) => ({ name: data.clubs[i].name, country: 'Türkiye', kit: null }),
   lookup: () => -1,
   match: () => -1,
 };
@@ -189,10 +189,7 @@ test('İlk 11: on bir ismin hepsini bulan oyuncunun başarısı maç kaydına ge
   const s = setup(t);
   s.game.handle(s.a, { t: 'start', mode: 'lineup', target: 1 });
   s.tick(3_000);
-  for (const p of s.room.play.team.players) {
-    s.game.handle(s.b, { t: 'guess', text: p.name });
-    s.tick(700);
-  }
+  s.room.play.words.forEach((word, shirt) => s.game.handle(s.b, { t: 'letters', shirt, word }));
   assert.equal(s.room.phase, 'over');
   await flush();
   const bora = s.calls[0].players.find((p) => p.userId === 9);

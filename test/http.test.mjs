@@ -13,7 +13,7 @@ const data = {
   countries: [{ id: 'tr', name: 'Türkiye', pop: 10 }],
   players: [{ name: 'Test Oyuncu', clubs: [0], countries: ['tr'] }],
   clubIndexOf: () => 0, countryName: () => 'Türkiye', clubCountryPlayers: () => [], commonPlayers: () => [],
-  clubName: () => 'Galatasaray', clubCard: () => ({ name: 'Galatasaray', country: 'Türkiye', logo: null }), lookup: () => -1, match: () => -1,
+  clubName: () => 'Galatasaray', clubCard: () => ({ name: 'Galatasaray', country: 'Türkiye', kit: null }), lookup: () => -1, match: () => -1,
 };
 
 let site, base, db, host;

@@ -181,6 +181,17 @@ const mode = {
       country: show && kind === 'country' && country !== undefined ? { id: country, name: room.data.countryName(country) } : null,
     };
   },
+  // Seçilen iki taraf ve doğru cevap; maç sonundaki tur listesinde doğru cevaplar da açılır
+  summary(room) {
+    const { data, play, players } = room;
+    const picks = players.map((p) => (pickKind(room, p) === 'club' ? data.clubName(play.picks.get(p.id)) : data.countryName(play.countryPicks.get(p.id))));
+    const guess = room.winningGuess;
+    return {
+      title: guess ? guess.name ?? guess.text : ['sameClub', 'noCommon'].includes(room.endReason) ? 'Bu tur sayılmadı' : 'Kimse bulamadı',
+      sub: picks.filter(Boolean).join(', '),
+      answers: room.endReason === 'sameClub' ? [] : room.answers.slice(0, SHOWN_ANSWERS).map((i) => data.players[i].name),
+    };
+  },
   result: (room) => ({
     total: room.answers.length,
     answers: room.answers.slice(0, SHOWN_ANSWERS).map((i) => room.data.players[i].name),

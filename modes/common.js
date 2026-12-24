@@ -49,6 +49,7 @@ export const common = {
     if (!play.pair || phase === 'countdown') return {};
     return { common: { players: play.pair.map((i) => ({ name: data.players[i].name, country: data.countriesOf(i) })), hint: play.hint } };
   },
+  summary: ({ play, data }) => ({ title: play.clubs.map((c) => data.clubName(c)).join(', '), sub: play.pair.map((i) => data.players[i].name).join(', ') }),
   result: (room) => ({ reveal: { clubs: room.play.clubs.map((c) => room.data.clubCard(c)) } }),
   bot,
 };

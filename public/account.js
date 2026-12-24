@@ -1,14 +1,22 @@
-// Hesap ekranları: giriş / kayıt, profil (maç geçmişi, oyun bazında galibiyet, rozetler, hesap silme) ve sıralama.
+// Hesap ekranları: giriş / kayıt, profil (oyun bazında puan ve maçlar, rozetler, hesap silme) ve sıralama.
 // Adresler: #hesap, #oyuncu/<ad>, #siralama/<oyun>. Hesapsız oynamak aynen sürer; hesaplar kapalıysa bu ekranlar görünmez.
 
-import { $, app, esc, toast } from './ui.js';
+import { $, closeDialog, esc, fill, frame, onAction, openDialog, setClass, toast } from './ui.js';
 import { MODES, modeOf } from './modes.js';
+import { BADGES } from './badges.js';
+import { SHIRT, emptyShirt, nameShirt, plainShirt } from './art.js';
+import { THEME, gameList, toolbar } from './shell.js';
 
 export const me = { accounts: false, user: null };
 let changed = () => {}; // app.js: oturum değişince oyun bağlantısını yeniler
-let tab = 'login';
+let playMode = () => {}; // app.js: seçilen oyunla girişe döner
+let register = true;     // hesap ekranı kayıtla açılır; giriş ikinci sekmedir
+let mode = 'all';        // profilde seçili oyun
+let tab = 'matches';     // profilde açık sekme
+let shown = null;        // ekrandaki profil
 
 export function onSessionChange(fn) { changed = fn; }
+export function onPlay(fn) { playMode = fn; }
 
 export async function loadMe() {
   try {
@@ -23,21 +31,23 @@ export function accountRoute() {
   try { h = decodeURIComponent(location.hash.slice(1)); } catch {}
   if (h === 'hesap') return { page: me.user ? 'profile' : 'login', name: me.user?.name };
   if (h.startsWith('oyuncu/')) return { page: 'profile', name: h.slice('oyuncu/'.length) };
-  if (h === 'siralama' || h.startsWith('siralama/')) return { page: 'board', mode: h.split('/')[1] || 'all' };
+  if (h === 'siralama' || h.startsWith('siralama/')) return { page: 'board', mode: MODES.some((m) => m.id === h.split('/')[1]) ? h.split('/')[1] : 'all' };
   return null;
 }
 
 const link = (hash) => '#' + hash.split('/').map(encodeURIComponent).join('/');
-const back = '<a class="back-link" href="#">← Oyuna dön</a>';
+const boardOf = (id) => (id === 'all' ? '#siralama' : `#siralama/${id}`);
+const nameOf = (id) => (id === 'all' ? 'Genel' : modeOf(id).name);
+const profileOf = (name) => link(`oyuncu/${name}`);
 
-// Sağ üstteki hesap düğmesi: girişte "Giriş", hesapla "Ad · Elo"
-export function updateAccountButton(inRoom) {
-  const btn = document.getElementById('account-btn');
-  btn.hidden = !me.accounts || inRoom;
-  const rating = me.user?.ratings?.all;
-  btn.innerHTML = me.user ? `<span>${esc(me.user.name)}</span>${rating ? `<b>${rating}</b>` : ''}` : '<span>Giriş</span>';
-  btn.setAttribute('aria-label', me.user ? `Profilin: ${me.user.name}` : 'Giriş yap ya da hesap aç');
-}
+// Girişteki hesap düğmeleri; hesaplar kapalıysa görünmez
+export const accountButtons = {
+  board: () => me.accounts && ['board', 'Sıralama', 'go', '#siralama'],
+  person: () => me.accounts && (me.user
+    ? ['person', `<span>${esc(me.user.name)}</span>${me.user.ratings?.all ? `<b>${me.user.ratings.all}</b>` : ''}`, 'go', '#hesap', `Profilin: ${esc(me.user.name)}`]
+    : ['person', '<span>Giriş yap</span>', 'go', '#hesap']),
+};
+onAction({ go: (hash) => { location.hash = hash; } });
 
 async function request(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
@@ -45,7 +55,7 @@ async function request(path, { method = 'GET', body } = {}) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
-  });
+  }).catch(() => { throw new Error('Bağlantı sorunu, tekrar dene.'); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Bağlantı sorunu, tekrar dene.');
   return data;
@@ -59,143 +69,172 @@ function ago(iso) {
   if (s < 30 * 86400) return `${Math.floor(s / 86400)} gün önce`;
   return new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
 }
-
-const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
+const tally = (games, wins) => `${games} maçta ${wins} galibiyet`;
 
 // current(): kullanıcı hâlâ bu sayfada mı (yükleme sürerken başka ekrana geçtiyse üstüne yazılmaz)
 export async function renderAccount(route, current = () => true) {
+  const key = `hesap:${location.hash}:${route.page}`;
+  delete document.body.dataset.rakip;
+  setClass(`e-hesap d-${{ login: 'giris', profile: 'profil', board: 'siralama' }[route.page]}`);
   if (route.page === 'login') return renderLogin();
-  app.innerHTML = `<div class="acct">${back}<p class="muted center">Yükleniyor…</p></div>`;
+  shown = null;
+  if (route.page === 'profile') tab = 'matches';
+  const title = route.page === 'board' ? 'Sıralama' : esc(route.name);
+  const message = (text) => {
+    frame(`${key}:${text}`, `<h2 class="sor">${title}</h2><div></div><div class="kay"><p class="bilgi" role="status">${esc(text)}</p></div>`);
+    fill('.panel', `<h1>${title}</h1>${route.page === 'board' ? '' : '<button type="button" class="ana" data-do="go" data-v="#siralama">Sıralamaya dön</button>'}`);
+  };
+  const own = me.user?.name === route.name;
+  toolbar([['games', 'Oyunlar', 'go', '#'], route.page === 'profile' && own ? accountButtons.board() : null,
+    route.page === 'profile' && own ? null : me.user ? ['person', 'Profilim', 'go', '#hesap'] : ['person', 'Giriş yap', 'go', '#hesap'], THEME]);
+  if (route.page === 'board') gameList(route.mode, (id) => { location.hash = boardOf(id); }, { general: true });
+  else gameList(mode, chooseGame, { general: true, ratings: () => '–' });
+  message('Yükleniyor…');
   try {
     const data = await request(route.page === 'board' ? `/api/leaderboard?mode=${encodeURIComponent(route.mode)}` : `/api/profile/${encodeURIComponent(route.name)}`);
     if (!current()) return;
-    return route.page === 'board' ? renderBoard(route.mode, data) : renderProfile(data);
+    if (route.page === 'board') return renderBoard(route.mode, data.rows, key);
+    shown = data;
+    renderProfile();
   } catch (err) {
-    if (!current()) return;
-    app.innerHTML = `<div class="acct">${back}<h1>${route.page === 'board' ? 'Sıralama' : esc(route.name)}</h1><p class="form-error">${esc(err.message)}</p></div>`;
+    if (current()) message(err.message);
   }
 }
 
-function renderLogin() {
-  const register = tab === 'register';
-  app.innerHTML = `
-    <div class="acct">
-      ${back}
-      <h1>${register ? 'Hesap aç' : 'Hesabına gir'}</h1>
-      <p class="muted">Hesapla maç geçmişin, galibiyetlerin ve rozetlerin saklanır. İki hesaplı oyuncunun maçı Elo puanını değiştirir. Hesapsız oynamak da serbest.</p>
-      <div class="segment" role="group" aria-label="Giriş ya da kayıt">
-        <button type="button" data-tab="login" aria-pressed="${!register}">Giriş yap</button>
-        <button type="button" data-tab="register" aria-pressed="${register}">Hesap aç</button>
-      </div>
-      <form id="acct-form" class="acct-form" novalidate>
-        <label>Kullanıcı adı<input id="acct-name" name="username" autocomplete="username" maxlength="16" required autocapitalize="off" spellcheck="false"></label>
-        <label>Şifre<input id="acct-pass" name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" maxlength="200" required></label>
-        ${register ? '<p class="muted small">Kullanıcı adı 3-16 karakter: harf, rakam, nokta, alt çizgi. Şifre en az 8 karakter.</p>' : ''}
-        <p class="form-error" id="acct-error" role="alert"></p>
-        <button class="primary full" id="acct-send">${register ? 'Hesap aç' : 'Giriş yap'}</button>
-      </form>
-      <a class="text-link" href="#siralama">Sıralama tablosu</a>
-    </div>`;
-  app.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; renderLogin(); $('#acct-name').focus(); }));
-  $('#acct-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const send = $('#acct-send');
-    send.disabled = true;
-    $('#acct-error').textContent = '';
-    try {
-      const { user } = await request(register ? '/api/register' : '/api/login', { method: 'POST', body: { username: $('#acct-name').value, password: $('#acct-pass').value } });
-      await loadMe();
-      location.hash = '';
-      changed();
-      toast(register ? `Hesabın açıldı, hoş geldin ${user.name}.` : `Hoş geldin, ${user.name}.`);
-    } catch (err) {
-      $('#acct-error').textContent = err.message;
-      send.disabled = false;
-    }
-  });
+// ---------- Sıralama ----------
+
+const PODIUM = [['#f2c230', '#111'], ['#cfd4da', '#111'], ['#c07a3e', '#111']];
+
+function renderBoard(id, rows, key) {
+  const mine = (r) => (me.user?.name === r.name ? 'ben' : '');
+  const podium = PODIUM.map(([color, ink], i) => {
+    const r = rows[i];
+    return r ? `<a class="${mine(r)}" href="${profileOf(r.name)}">${plainShirt(color, String(i + 1), ink)}<span class="ad">${esc(r.name)}</span><b>${r.rating}</b></a>` : `<div>${emptyShirt()}<span class="ad">Boş</span></div>`;
+  }).join('');
+  const rest = rows.slice(3).map((r) => `<li style="display:contents"><a class="${mine(r)}" href="${profileOf(r.name)}">${plainShirt(mine(r) ? '#123f80' : '#1b1c1e', String(r.rank))}<span style="min-width:0"><span class="ad">${esc(r.name)}</span><small>${tally(r.games, r.wins)}</small></span><b>${r.rating}</b></a></li>`).join('');
+  frame(`${key}:tablo`, `<h2 class="sor">${id === 'all' ? 'Genel Elo sıralaması' : `${nameOf(id)} sıralaması`}</h2><div class="kursu">${podium}</div>${rows.length
+    ? `<ol class="sira kay" start="4" tabindex="0" aria-label="Dördüncü ve sonrası">${rest}</ol>`
+    : '<div class="kay"><p class="bilgi">Bu oyunda henüz dereceli maç yok. Hesabı olan bir arkadaşınla oyna, listeye ilk sen gir.</p></div>'}`);
+  fill('.panel', `<h1>Sıralama</h1><p class="oyun-tarif">Hesabı olan iki oyuncunun maçı Elo puanını değiştirir. Herkes 1000 puanla başlar.</p><div class="ikili">${me.user
+    ? '<button type="button" class="ana" data-do="play">Maça başla</button>'
+    : '<button type="button" class="ana" data-do="open">Hesap aç</button>'}<button type="button" class="yan" data-do="elo">Elo nasıl hesaplanır?</button></div>`);
 }
 
-function renderProfile(p) {
-  const own = me.user && me.user.name === p.name;
+// ---------- Profil ----------
+
+function chooseGame(id) {
+  mode = id;
+  if (shown) renderProfile();
+}
+
+function renderProfile() {
+  const p = shown, own = me.user?.name === p.name;
+  const x = mode === 'all' ? p.all : p.modes[mode];
   const has = new Set(p.badges.map((b) => b.id));
-  const modes = MODES.map((m) => ({ m, s: p.modes[m.id] })).filter(({ s }) => s.played > 0);
-  app.innerHTML = `
-    <div class="acct">
-      ${back}
-      <h1>${esc(p.name)}</h1>
-      <div class="elo-big">
-        <b>${p.all.rating}</b>
-        <span>Genel Elo · ${p.all.rated ? `${p.all.rated} dereceli maç, ${p.all.ratedWon} galibiyet${p.rank ? ` · ${p.rank}.&nbsp;sırada` : ''}` : 'henüz dereceli maç yok'}</span>
-      </div>
-      <section>
-        <h2>Oyunlar</h2>
-        ${modes.length ? `<div class="table">${modes.map(({ m, s }) => `
-          <a class="table-row" href="${link(`siralama/${m.id}`)}"><span>${m.name}</span><span class="muted">${s.won} / ${s.played} galibiyet</span><b>${s.rated ? s.rating : '—'}</b></a>`).join('')}
-        </div>` : '<p class="muted">Henüz maç yok.</p>'}
-      </section>
-      <section>
-        <h2>Rozetler <span class="muted small">${has.size} / ${p.catalog.length}</span></h2>
-        <ul class="badges">${p.catalog.map((b) => `<li class="${has.has(b.id) ? 'got' : ''}" title="${esc(b.desc)}"><b>${esc(b.name)}</b><span>${esc(b.desc)}</span></li>`).join('')}</ul>
-      </section>
-      <section>
-        <h2>Son maçlar</h2>
-        ${p.history.length ? `<div class="table">${p.history.map((h) => `
-          <div class="table-row history ${h.won ? 'won' : 'lost'}">
-            <span><b>${h.won ? 'G' : 'M'}</b> ${modeOf(h.mode).name} · ${h.opponent.kind === 'bot' ? `Bilgisayar${h.level ? ` (${{ easy: 'kolay', medium: 'orta', hard: 'zor' }[h.level]})` : ''}` : h.opponent.kind === 'account' && h.opponent.name !== 'Silinmiş hesap' ? `<a href="${link(`oyuncu/${h.opponent.name}`)}">${esc(h.opponent.name)}</a>` : esc(h.opponent.name)}</span>
-            <span class="muted">${h.score.join('–')}${h.reason === 'forfeit' ? ' · hükmen' : ''} · ${ago(h.at)}</span>
-            <b class="${h.delta > 0 ? 'up' : h.delta < 0 ? 'down' : ''}">${h.rated ? signed(h.delta) : ''}</b>
-          </div>`).join('')}</div>` : '<p class="muted">Henüz maç yok.</p>'}
-      </section>
-      ${own ? `
-      <section class="own">
-        <button type="button" class="full" id="logout">Çıkış yap</button>
-        <details>
-          <summary>Hesabı sil</summary>
-          <form id="delete-form" class="acct-form" novalidate>
-            <p class="muted small">Hesabın, maç geçmişin, Elo puanların ve rozetlerin kalıcı olarak silinir. Rakiplerinin geçmişinde adın "Silinmiş hesap" olarak görünür. Bu geri alınamaz.</p>
-            <label>Şifren<input id="delete-pass" type="password" autocomplete="current-password" maxlength="200" required></label>
-            <p class="form-error" id="delete-error" role="alert"></p>
-            <button class="danger full" id="delete-send">Hesabımı kalıcı olarak sil</button>
-          </form>
-        </details>
-      </section>` : ''}
-      <a class="text-link" href="#siralama">Sıralama tablosu</a>
-    </div>`;
-  if (!own) return;
-  $('#logout').addEventListener('click', async () => {
-    await request('/api/logout', { method: 'POST', body: {} }).catch(() => {});
-    me.user = null;
-    location.hash = '';
-    changed();
-    toast('Çıkış yaptın.');
-  });
-  $('#delete-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    $('#delete-send').disabled = true;
-    try {
-      await request('/api/account', { method: 'DELETE', body: { password: $('#delete-pass').value } });
-      me.user = null;
-      location.hash = '';
-      changed();
-      toast('Hesabın silindi.');
-    } catch (err) {
-      $('#delete-error').textContent = err.message;
-      $('#delete-send').disabled = false;
-    }
-  });
+  const matches = p.history.filter((h) => mode === 'all' || h.mode === mode);
+  gameList(mode, chooseGame, { general: true, ratings: (id) => { const s = id === 'all' ? p.all : p.modes[id]; return s?.rated ? s.rating : '–'; } });
+
+  const row = (h) => {
+    const o = h.opponent, name = o.kind === 'bot' ? `Bilgisayar${h.level ? ` (${{ easy: 'Kolay', medium: 'Orta', hard: 'Zor' }[h.level]})` : ''}` : o.name;
+    return `<li class="mac ${h.won ? 'g' : ''}"><span class="s"><span class="gizli">${h.won ? 'Galibiyet' : 'Mağlubiyet'}</span>${h.score.join('–')}</span><span style="min-width:0">${o.kind === 'account' && name !== 'Silinmiş hesap' ? `<a class="ad" href="${profileOf(name)}">${esc(name)}</a>` : `<span class="ad">${esc(name)}</span>`}<small>${mode === 'all' ? `${modeOf(h.mode).name}, ` : ''}${h.reason === 'forfeit' ? 'hükmen, ' : ''}${ago(h.at)}</small></span><b class="d">${h.rated ? `${h.delta < 0 ? '−' : '+'}${Math.abs(h.delta)}` : ''}</b></li>`;
+  };
+  const list = tab === 'badges'
+    ? `<ul class="rozetler">${[...p.catalog].sort((a, b) => has.has(b.id) - has.has(a.id)).map((b) => `<li class="${has.has(b.id) ? '' : 'yok'}">${BADGES[b.id] ?? ''}<b>${esc(b.name)}</b><small>${esc(b.desc)}</small></li>`).join('')}</ul>`
+    : matches.length ? `<ul class="maclar">${matches.map(row).join('')}</ul>`
+    : `<p class="bilgi">${p.history.length ? `Son ${p.history.length} maç arasında ${nameOf(mode)} yok.` : own ? 'Henüz maç yok. İlk maçını bitirince burada görünür.' : 'Henüz maç yok.'}</p>`;
+
+  frame(`profil:${p.name}`, `<h2 class="sor ${p.name.length > 11 ? 'uzun' : ''}">${esc(p.name)}</h2><div><div class="kim" id="kim"></div><div class="sekme" id="sekme" role="group" aria-label="Görünüm"></div></div><div class="kay" id="kay" tabindex="0"></div>`);
+  fill('#kim', `${nameShirt(p.name, own)}<div><strong>${x.rating}</strong><p>${nameOf(mode)} Elo</p><p class="say">${x.played ? tally(x.played, x.won) : 'Henüz maç yok'}</p>${x.rated ? `<p class="say der">Dereceli: ${tally(x.rated, x.ratedWon)}</p>` : ''}</div>${mode === 'all' && p.rank ? `<div class="yer">${p.rank}. <small>sırada</small></div>` : ''}`);
+  fill('#sekme', [['matches', 'Son maçlar'], ['badges', `Rozetler ${has.size}/${p.catalog.length}`]].map(([id, text]) => `<button type="button" data-do="tab" data-v="${id}" aria-pressed="${tab === id}">${text}</button>`).join(''));
+  fill('#kay', list);
+
+  const board = `<button type="button" class="yan" data-do="go" data-v="${boardOf(mode)}">${nameOf(mode)} sıralaması</button>`.replace('Genel sıralaması', 'Genel sıralama');
+  fill('.panel', own
+    ? `<h1>Profilin</h1><p class="oyun-tarif">Soldan bir oyun seçince o oyundaki puanın ve maçların görünür.</p><div class="ikili"><button type="button" class="ana" data-do="play">Maça başla</button>${board}</div><div class="ikili sessiz"><button type="button" data-do="logout">Çıkış yap</button><button type="button" data-do="askDelete">Hesabı sil</button></div>`
+    : `<h1>${esc(p.name)}</h1><p class="oyun-tarif">Soldan bir oyun seçince o oyundaki puanı ve maçları görünür.</p>${board}`);
 }
 
-function renderBoard(mode, { rows }) {
-  const tabs = [{ id: 'all', name: 'Genel' }, ...MODES];
-  app.innerHTML = `
-    <div class="acct">
-      ${back}
-      <h1>Sıralama</h1>
-      <nav class="mode-pills" aria-label="Oyun">${tabs.map((m) => `<a href="${link(`siralama/${m.id}`)}" ${m.id === mode ? 'aria-current="page"' : ''}>${m.name}</a>`).join('')}</nav>
-      ${rows.length ? `<ol class="table ranking">${rows.map((r) => `
-        <li class="table-row ${me.user?.name === r.name ? 'mine' : ''}"><span class="rank">${r.rank}</span><a href="${link(`oyuncu/${r.name}`)}">${esc(r.name)}</a><span class="muted">${r.wins} / ${r.games}</span><b>${r.rating}</b></li>`).join('')}
-      </ol>` : '<p class="muted">Bu oyunda henüz dereceli maç yok. Hesabı olan bir arkadaşınla oyna, listeye ilk sen gir.</p>'}
-      <p class="muted small">Herkes 1000 puanla başlar. Yalnız iki hesaplı oyuncunun maçı puanı değiştirir; aynı ikilinin 24 saatteki her yeni maçında değişim yarıya iner.</p>
-      ${me.user ? `<a class="text-link" href="${link(`oyuncu/${me.user.name}`)}">Profilin</a>` : `<a class="text-link" href="#hesap">Giriş yap ya da hesap aç</a>`}
-    </div>`;
+// ---------- Giriş ve kayıt ----------
+
+// Formanın sırtında yazılan ad görünür
+function backShirt(name) {
+  const text = (name || 'Adın').toLocaleUpperCase('tr'), n = [...text].length;
+  return `<svg viewBox="0 3 64 58" role="img" aria-label="Formanın arkasında adın"><path d="${SHIRT.replace('q-10 9-20 0', 'q-10 5-20 0')}" fill="#2b86ff" stroke="#111" stroke-width="2.4" stroke-linejoin="round"/><text x="32" y="23.5" text-anchor="middle" font-size="${Math.min(9.5, 71.3 / Math.max(4, n)).toFixed(1)}" fill="#fff"${n > 9 ? ' textLength="27" lengthAdjust="spacingAndGlyphs"' : ''}>${esc(text)}</text><text x="32" y="43" text-anchor="middle" font-size="${register ? 14 : 21}" fill="#fff">${register ? 1000 : 10}</text></svg>`;
 }
+
+function renderLogin() {
+  const typed = $('#hesap-form [name=username]')?.value ?? '';
+  gameList(null, (id) => playMode(id));
+  toolbar([['games', 'Oyunlar', 'go', '#'], accountButtons.board(), THEME]);
+  frame(`giris:${register}`, `<h2 class="sor">${register ? 'Herkes 1000 puanla başlar' : 'Hesabına gir'}</h2><div class="sirt" id="sirt"></div>`);
+  fill('#sirt', backShirt(typed));
+  fill('.panel', `<h1>${register ? 'Hesap aç' : 'Giriş yap'}</h1><p class="oyun-tarif">Maç geçmişin, Elo puanın ve rozetlerin hesabında saklanır. Hesapsız da oynayabilirsin.</p>
+    <div class="iki-sec" role="group" aria-label="Hesap aç ya da giriş yap">${[['new', 'Hesap aç', register], ['old', 'Giriş yap', !register]].map(([v, text, on]) => `<button type="button" data-do="entry" data-v="${v}" aria-pressed="${on}">${text}</button>`).join('')}</div>
+    <form class="gir" id="hesap-form" novalidate>
+      <label>Kullanıcı adı<input name="username" autocomplete="username" maxlength="16" autocapitalize="off" spellcheck="false">${register ? '<small>3-16 karakter: harf, rakam, nokta, alt çizgi</small>' : ''}</label>
+      <label>Şifre<input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" maxlength="200">${register ? '<small>En az 8 karakter</small>' : ''}</label>
+      <p class="hata" id="hata" role="alert"></p><button class="ana">${register ? 'Hesabımı aç' : 'Giriş yap'}</button>
+    </form>`);
+  $('#hesap-form [name=username]').value = typed;
+}
+
+const HOW = `<h2>Elo nasıl hesaplanır?</h2><p>Kazanan puan alır, kaybeden aynı puanı verir. Rakibin ne kadar güçlüyse o kadar çok kazanırsın.</p>
+  <div class="ornek"><div>Senden 200 puan yukarıdaki rakibi yenmek <b>+24</b></div><div>Aynı puandaki rakibi yenmek <b>+16</b></div><div>Senden 200 puan aşağıdaki rakibi yenmek <b>+8</b></div></div>
+  <p>Aynı rakiple 24 saat içinde her yeni maçta değişim yarıya iner. Bilgisayara ya da hesabı olmayan birine karşı maçlar Elo’yu değiştirmez.</p><button type="button" data-do="close">Tamam</button>`;
+const DELETE = `<h2>Hesabını sil</h2><p>Hesabın, maç geçmişin, Elo puanların ve rozetlerin kalıcı olarak silinir. Rakiplerinin geçmişinde adın “Silinmiş hesap” olarak görünür. Bu geri alınamaz.</p>
+  <form id="sil-form" novalidate><label>Şifren<input type="password" name="password" maxlength="200" autocomplete="current-password"></label><p class="hata" role="alert"></p><div class="dugmeler"><button type="button" data-do="close">Vazgeç</button><button class="sil">Hesabımı kalıcı olarak sil</button></div></form>`;
+
+function signedOut(text) {
+  me.user = null;
+  mode = 'all';
+  location.hash = '';
+  changed();
+  toast(text);
+}
+
+onAction({
+  tab: (v) => { tab = v; renderProfile(); },
+  entry: (v) => { register = v === 'new'; renderLogin(); $('#hesap-form [name=username]').focus(); },
+  open: () => { register = true; location.hash = '#hesap'; },
+  play: () => playMode(mode === 'all' ? null : mode),
+  elo: () => openDialog(HOW),
+  askDelete: () => openDialog(DELETE),
+  async logout(_, button) {
+    button.disabled = true;
+    try {
+      await request('/api/logout', { method: 'POST', body: {} });
+      signedOut('Çıkış yaptın.');
+    } catch (err) {
+      button.disabled = false;
+      toast(err.message);
+    }
+  },
+});
+
+document.addEventListener('input', (e) => { if (e.target.matches('#hesap-form [name=username]')) fill('#sirt', backShirt(e.target.value.trim())); });
+
+document.addEventListener('submit', async (e) => {
+  const form = e.target;
+  if (!form.matches('#hesap-form,#sil-form')) return;
+  e.preventDefault();
+  const send = form.querySelector('button:not([type=button])'), error = form.querySelector('.hata');
+  send.disabled = true;
+  error.textContent = '';
+  try {
+    if (form.id === 'sil-form') {
+      await request('/api/account', { method: 'DELETE', body: { password: form.elements.password.value } });
+      closeDialog();
+      return signedOut('Hesabın silindi.');
+    }
+    const fresh = register;
+    const { user } = await request(fresh ? '/api/register' : '/api/login', { method: 'POST', body: { username: form.elements.username.value.trim(), password: form.elements.password.value } });
+    await loadMe();
+    mode = 'all';
+    location.hash = fresh ? '#hesap' : '';
+    changed();
+    toast(fresh ? `Hesabın açıldı, hoş geldin ${user.name}.` : `Hoş geldin, ${user.name}.`);
+  } catch (err) {
+    error.textContent = err.message;
+    send.disabled = false;
+  }
+});

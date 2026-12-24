@@ -1,50 +1,54 @@
-// Oyun modlarının girişte görünen adı, tek satırlık açıklaması (brief, telefonda oyun listesinin altında),
-// örnek turun üstündeki kuralı (line, geniş ekranda), uzun kuralı ve simgesi. Kimlikler sunucudaki modes/index.js ile aynıdır.
+// Oyunların görünen adı, bir cümlelik tanımı (brief) ve tam kuralı (rule). Kimlikler sunucudaki modes/index.js ile aynıdır.
+// Kurallar modes/*.js'teki gerçek kurallarla aynı kalmalı.
 
-const icon = (body) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+export const HEADLINE = 'İki kişilik futbol bilgi yarışması';
 
 export const MODES = [
   {
-    id: 'classic', name: 'Klasik', brief: 'İki takımda da oynamış birini yaz.', line: 'İki takımda da oynamış birini rakibinden önce yaz.',
-    how: 'İkiniz de gizlice bir takım seçersiniz. İki takımda da oynamış bir futbolcuyu ilk yazan puanı alır.',
-    icon: icon('<circle cx="9" cy="12" r="6.5"/><circle cx="15" cy="12" r="6.5"/>'),
+    id: 'classic', name: 'Klasik',
+    brief: 'İki kulüpte de forma giymiş futbolcuyu rakibinden önce bulan puanı kazanır.',
+    rule: 'Her oyuncu gizlice bir kulüp seçer ve seçimler aynı anda açılır. İki kulüpte de forma giymiş bir futbolcuyu ilk yazan, puanı kazanır.',
   },
   {
-    id: 'country', name: 'Ülke', brief: 'Hem takıma hem ülkeye uyan birini yaz.', line: 'O takımda oynamış, o ülkeden birini rakibinden önce yaz.',
-    how: 'Biriniz takım, öbürünüz ülke seçer; roller her tur değişir. O takımda oynamış o ülkeden bir futbolcuyu ilk yazan puanı alır.',
-    icon: icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18"/>'),
+    id: 'country', name: 'Ülke',
+    brief: 'Verilen kulüpte forma giymiş, verilen ülkeden bir futbolcuyu ilk bulan puanı kazanır.',
+    rule: 'Bir oyuncu kulübü, diğeri ülkeyi belirler; görevler her tur değişir. O kulüpte forma giymiş, o ülkeden bir futbolcuyu ilk yazan, puanı kazanır.',
   },
   {
-    id: 'grid', name: 'XOX', brief: 'Satıra ve sütuna uyanı yaz, üçle.', line: 'Satıra da sütuna da uyan futbolcuyu yaz, üçle.',
-    how: 'Sıran gelince bir kutu seç, satırına ve sütununa birden uyan futbolcuyu yaz. Yanlış cevapta sıra rakibe geçer. Üçleyen turu alır; tahta dolarsa daha az hata yapan kazanır.',
-    icon: icon('<path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>'),
+    id: 'grid', name: 'XOX',
+    brief: 'Kulüp ve ülkelerin kesiştiği kutuları doğru futbolcularla doldurup üçlü yapan turu kazanır.',
+    rule: 'Oyuncular sırayla bir kutu seçer ve satırla sütunun ikisine de uyan bir futbolcu yazar. Yanlış cevapta sıra rakibe geçer. Üçlüyü tamamlayan turu kazanır; üçlü çıkmazsa daha az hata yapan üstün sayılır.',
   },
   {
-    id: 'career', name: 'Kariyer', brief: 'Kulüpleri açılan futbolcuyu bil.', line: 'Kulüpleri teker teker açılan futbolcuyu ilk sen bil.',
-    how: 'Gizli futbolcunun kulüpleri az bilinenden çok bilinene doğru teker teker açılır. Adını ilk yazan puanı alır, yanlış yazan kısa süre bekler.',
-    icon: icon('<path d="M3 20h5v-5h5v-5h5V5h3"/>'),
+    id: 'career', name: 'Kariyer',
+    brief: 'Forma giydiği kulüpler sırayla açılan gizli futbolcuyu ilk tanıyan puanı kazanır.',
+    rule: 'Gizli futbolcunun kulüpleri, en az bilinenden en tanınmışına doğru sırayla açılır. Adını ilk yazan puanı kazanır; yanlış cevap veren kısa bir süre bekler.',
   },
   {
-    id: 'chain', name: 'Zincir', brief: 'Öncekiyle aynı takımda oynayanı söyle.', line: 'Bir öncekiyle aynı takımda oynamış birini söyle, takılan kaybeder.',
-    how: 'Önceki futbolcuyla ortak kulübü olan birini söyle. Kullanılan kulüp yanar ve süre giderek kısalır. Takılan turu kaybeder.',
-    icon: icon('<rect x="2" y="8" width="11" height="8" rx="4"/><rect x="11" y="8" width="11" height="8" rx="4"/>'),
+    id: 'chain', name: 'Zincir',
+    brief: 'Her yeni isim bir öncekiyle aynı kulüpte oynamış olmalıdır; isim bulamayan turu kaybeder.',
+    rule: 'Oyuncular sırayla, bir önceki futbolcuyla ortak kulübü olan bir isim söyler. Bağı kuran kulüp bir daha kullanılamaz; son söylenen futbolcunun kulübü kalmazsa kulüpleri yeniden açılır. Süre giderek kısalır. Süresinde isim bulamayan turu kaybeder.',
   },
   {
-    id: 'common', name: 'Ortak takım', brief: 'İkisinin de oynadığı takımı yaz.', line: 'İkisinin de oynadığı takımı rakibinden önce yaz.',
-    how: 'İki futbolcu gösterilir. İkisinin de oynadığı takımı ilk yazan puanı alır, yanlış yazan kısa süre bekler.',
-    icon: icon('<path d="M12 3l8 3v5c0 5-3.5 8.500-8 10-4.500-1.500-8-5-8-10V6z"/>'),
+    id: 'common', name: 'Ortak takım',
+    brief: 'İki futbolcunun da formasını giydiği kulübü ilk bulan puanı kazanır.',
+    rule: 'Ekrana iki futbolcu gelir. İkisinin de formasını giydiği kulübü ilk yazan puanı kazanır; yanlış cevap veren kısa bir süre bekler.',
   },
   {
-    id: 'wordleClub', name: 'Takım bilmecesi', brief: 'Gizli takımı altı denemede bul.', line: 'Gizli takımı altı denemede, rakibinden önce bul.',
-    how: 'İkiniz de aynı gizli takımı ararsınız, 6 hakkınız var. Yeşil harf yerinde, sarı harf kelimede ama başka yerde. İlk bulan puanı alır.',
-    icon: icon('<rect x="2" y="8" width="6" height="8" rx="1.5"/><rect x="9" y="8" width="6" height="8" rx="1.5" fill="currentColor"/><rect x="16" y="8" width="6" height="8" rx="1.5"/>'),
+    id: 'wordleClub', name: 'Takım bilmecesi',
+    brief: 'Gizli kulübün adını en fazla altı denemede, rakibinden önce çözen puanı kazanır.',
+    rule: 'İki oyuncu aynı gizli kulübü arar ve altışar deneme hakkı vardır. Yeşil harf doğru yerdedir; sarı harf kelimede vardır ama yeri farklıdır. İlk çözen puanı kazanır.',
   },
   {
-    id: 'wordlePlayer', name: 'Futbolcu bilmecesi', brief: 'Gizli soyadını altı denemede bul.', line: 'Gizli futbolcunun soyadını altı denemede bul.',
-    how: 'İkiniz de aynı gizli futbolcunun soyadını ararsınız, 6 hakkınız var. Yeşil harf yerinde, sarı harf kelimede ama başka yerde. İlk bulan puanı alır.',
-    icon: icon('<circle cx="12" cy="7" r="4"/><path d="M4.500 21c0-4.200 3.300-7 7.500-7s7.500 2.800 7.500 7"/>'),
+    id: 'wordlePlayer', name: 'Futbolcu bilmecesi',
+    brief: 'Gizli futbolcunun soyadını en fazla altı denemede, rakibinden önce çözen puanı kazanır.',
+    rule: 'İki oyuncu aynı gizli futbolcunun soyadını arar ve altışar deneme hakkı vardır. Yeşil harf doğru yerdedir; sarı harf kelimede vardır ama yeri farklıdır. İlk çözen puanı kazanır.',
   },
-  { id: 'lineup', name: 'İlk 11', brief: 'Gerçek bir maçın ilk 11’ini bul.', line: 'Gerçek bir maçın ilk 11’ini rakibinden önce tamamla.' },
+  {
+    id: 'lineup', name: 'İlk 11',
+    brief: 'Gerçek bir maçın ilk 11’inden en çok futbolcuyu bulan turu kazanır.',
+    rule: 'Futbol tarihinden gerçek bir maçın ilk 11’i aranır. Formaya dokunulunca o futbolcunun soyadı harf harf, en fazla altı denemede bulunur. Üç dakikada daha çok futbolcu bulan turu kazanır.',
+  },
 ];
 
 export const modeOf = (id) => MODES.find((m) => m.id === id) ?? MODES[0];

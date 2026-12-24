@@ -3,33 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#060b16">
-  <meta name="description" content="3-2-1 Futbol — arkadaşınla ya da bilgisayara karşı futbol bilgi düellosu: XOX, Kariyer, Zincir, bilmeceler ve daha fazlası.">
-  <title>3-2-1 game</title>
-  <script>try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'night'; } catch {}</script>
+  <meta name="theme-color" content="#0c0c0d">
+  <meta name="description" content="3-2-1: iki kişilik futbol bilgi yarışması. Arkadaşına ya da bilgisayara karşı dokuz oyun: Klasik, Ülke, XOX, Kariyer, Zincir, Ortak takım, bilmeceler ve İlk 11.">
+  <title>3-2-1</title>
+  <script>try { document.documentElement.dataset.renk = localStorage.getItem('renk') || (localStorage.getItem('theme') === 'light' ? 'acik' : 'gri'); } catch {}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/site.css">
 </head>
-<body>
-  <main id="app"></main>
-  <button id="exit-btn" aria-label="Odadan çık" title="Odadan çık" hidden>
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-  </button>
-  <button id="account-btn" type="button" hidden></button>
-  <button id="theme-btn" aria-haspopup="true" aria-expanded="false" aria-controls="theme-pop" title="Tema seç">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-  </button>
-  <div id="theme-pop" hidden>
-    <button data-set="night"><span class="sw sw-night"></span>Gece Maçı</button>
-    <button data-set="retro"><span class="sw sw-retro"></span>Retro Poster</button>
-    <button data-set="light"><span class="sw sw-light"></span>Aydınlık</button>
-    <button data-set="neon"><span class="sw sw-neon"></span>Neon</button>
-  </div>
+<body class="e-giris">
+  <!-- Forma ve bayrakların ortak kırpma yolları (art.js) -->
+  <svg class="gizli" aria-hidden="true"><clipPath id="shirt-clip"><path d="M22 7 8 14 2 30l11 5 4-6v29h30V29l4 6 11-5-6-16-14-7q-10 9-20 0z"/></clipPath><clipPath id="flag-clip"><rect width="60" height="42" rx="3"/></clipPath></svg>
+  <a class="marka" href="#" aria-label="3-2-1, oyunlar">3-2-1</a>
+  <header class="skor" aria-label="Skor"></header>
+  <nav class="liste" aria-label="Oyunlar"></nav>
+  <div class="arac"></div>
+  <main class="orta"><div class="kart"></div></main>
+  <section class="panel"></section>
+  <dialog></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="conn" hidden>Bağlantı koptu, yeniden bağlanılıyor…</div>
-  <script type="module" src="/theme.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

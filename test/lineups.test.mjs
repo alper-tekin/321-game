@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { teams } from '../modes/teams.js';
-import { findPlayer } from '../modes/lineup.js';
+import { label, spots, surname } from '../public/squad.js';
 import { kitOf, parsePage, parseTeam, playerRef } from '../scripts/build-lineups.mjs';
 
-// public/pitch.js'teki SPOT tablosunun bildiği mevkiler (sahada yerini bulamayan mevki olmamalı)
+// public/squad.js'teki SPOT tablosunun bildiği mevkiler (sahada yerini bulamayan mevki olmamalı)
 const PITCH = new Set(['GK', 'SW', 'CB', 'DF', 'RB', 'LB', 'RWB', 'LWB', 'DM', 'CM', 'MF', 'RM', 'LM', 'AM', 'SS', 'RW', 'LW', 'RF', 'LF', 'CF', 'FW']);
 
 test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri olan mevkiler', () => {
@@ -32,10 +32,7 @@ test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri
   assert.ok(has('Türkiye', '2002-06-22'), '2002 Senegal çeyrek finali');
 });
 
-test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes sahanın içindedir', async () => {
-  globalThis.document ??= { getElementById: () => null, addEventListener() {} }; // pitch.js tarayıcı yardımcılarını içe aktarır
-  globalThis.matchMedia ??= () => ({ matches: false });
-  const { label, spots } = await import('../public/pitch.js');
+test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes sahanın içindedir', () => {
   const shown = { 'Edwin van der Sar': 'van der Sar', 'Alessandro Del Piero': 'Del Piero', 'Juan Sebastián Verón': 'Verón', 'Cláudio Taffarel': 'Taffarel', 'Okan Buruk': 'Okan Buruk' };
   for (const [short, text] of Object.entries(shown)) assert.equal(label({ short }), text, 'uzun adda soyadı ekleriyle kalır');
   for (const t of teams) {
@@ -48,23 +45,10 @@ test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes s
   }
 });
 
-test('kadroda isim bulma: tam ad, kısa ad, takma ad, soyadı, yazım hatası; aynı soyadında belirsizlik', () => {
-  const team = { players: [
-    { name: 'Cláudio Taffarel', short: 'Taffarel', aka: [] },
-    { name: 'Gheorghe Hagi', short: 'Hagi', aka: ['Maradona of the Carpathians'] },
-    { name: 'Gary Neville', short: 'Gary Neville', aka: [] },
-    { name: 'Phil Neville', short: 'Phil Neville', aka: [] },
-    { name: 'Hakan Şükür', short: 'Hakan Şükür', aka: [] },
-  ] };
-  assert.equal(findPlayer(team, 'Cláudio Taffarel'), 0);
-  assert.equal(findPlayer(team, 'taffarel'), 0);
-  assert.equal(findPlayer(team, 'HAGI'), 1);
-  assert.equal(findPlayer(team, 'hakan sukur'), 4, 'Türkçe harfler olmadan da');
-  assert.equal(findPlayer(team, 'Taffarell'), 0, 'küçük yazım hatası');
-  assert.equal(findPlayer(team, 'Neville'), -2, 'iki Neville: belirsiz');
-  assert.equal(findPlayer(team, 'phil neville'), 3);
-  assert.equal(findPlayer(team, 'Messi'), -1);
-  assert.equal(findPlayer(team, 'h'), -1);
+test('aranan soyadı: her kadroda tahtaya sığan, yalnız harften oluşan bir kelime', () => {
+  const words = { 'Edwin van der Sar': 'sar', 'Alessandro Del Piero': 'piero', 'Hakan Şükür': 'sukur', 'Colin Kazim-Richards': 'richards', 'Park Ji-sung': 'jisung', Kaká: 'kaka' };
+  for (const [short, word] of Object.entries(words)) assert.equal(surname({ short }), word);
+  for (const t of teams) for (const p of t.players) assert.match(surname(p), /^[a-z]{2,18}$/, `${t.team} ${t.date}: ${p.name}`);
 });
 
 test('kadro ayrıştırıcı: maç kutusu, forma, iki ilk 11; yedekler ve teknik direktör alınmaz', () => {

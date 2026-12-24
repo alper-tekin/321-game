@@ -29,6 +29,7 @@ function word(room, player, msg) {
   if (rows.some((r) => r.word === guess)) return room.error(player, 'Bunu zaten denedin.');
   if (!room.puzzles.isWord(play.kind, guess)) return room.error(player, play.kind === 'club' ? 'Bu isimde bir takım bulunamadı.' : 'Bu isimde bir futbolcu bulunamadı.');
   rows.push({ word: guess, marks: scoreWord(guess, play.word) });
+  if (guess === play.word) play.solved = rows.length;
   if (guess === play.word) return room.endRound(player, 'correct');
   if ([...play.rows.values()].every((r) => r.length >= MAX_TRIES)) return room.endRound(null, 'noSolve');
   if (rows.length >= MAX_TRIES) room.hurry(LAST_MS, () => timeout(room));
@@ -74,7 +75,8 @@ const wordle = (kind) => ({
       },
     };
   },
-  result: ({ play }) => ({ reveal: { word: play.word, name: play.name, logo: play.logo } }),
+  summary: ({ play }) => ({ title: play.name, sub: play.solved ? `${play.solved}. denemede bulundu` : 'Kimse bulamadı' }),
+  result: ({ play }) => ({ reveal: { word: play.word, name: play.name, tries: play.solved } }),
   bot,
 });
 

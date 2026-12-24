@@ -72,6 +72,7 @@ export const career = {
       },
     };
   },
+  summary: ({ play, data }) => ({ title: data.players[play.player]?.name, sub: (play.clubs ?? []).map((c) => data.clubName(c)).join(', ') }),
   result: (room) => ({ reveal: { name: room.data.players[room.play.player].name } }),
   bot,
 };

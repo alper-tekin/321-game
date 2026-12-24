@@ -165,6 +165,8 @@ export function createPuzzles(data, rng = Math.random) {
     club: lazy(() => new Set(data.clubs.flatMap((c) => [c.name, ...c.aliases]).flatMap((n) => wordsIn('club', n)))),
     player: lazy(() => new Set(data.players.flatMap((p) => wordsIn('player', p.name)))),
   };
+  // İlk 11'de denenebilecek soyadları: bilmecedekinden farklı olarak uzunluk sınırı yok
+  const surnames = lazy(() => new Set(data.players.flatMap((p) => p.name.split(' ').flatMap((w) => [cleanWord(w), ...w.split('-').map(cleanWord)]))));
 
   function word(kind, seen) {
     const { word: text, answer } = fresh(targets[kind](), seen, (t) => t.word);
@@ -172,10 +174,10 @@ export function createPuzzles(data, rng = Math.random) {
     if (kind === 'club') {
       const club = data.clubs[answer];
       const star = data.playersOf(answer).find((i) => safe(data.players[i].name));
-      return { word: text, name: club.name, logo: club.logo ?? null, clues: [`Ülke: ${club.country}`, `Bu takımda oynadı: ${data.players[star].name}`] };
+      return { word: text, name: club.name, clues: [`Ülke: ${club.country}`, `Bu takımda oynadı: ${data.players[star].name}`] };
     }
     const top = [...data.players[answer].clubs].sort((a, b) => fame(b) - fame(a)).find((c) => safe(data.clubName(c)));
-    return { word: text, name: data.players[answer].name, logo: null, clues: [`Ülke: ${data.countriesOf(answer) ?? 'bilinmiyor'}`, `Oynadığı takım: ${data.clubName(top)}`] };
+    return { word: text, name: data.players[answer].name, clues: [`Ülke: ${data.countriesOf(answer) ?? 'bilinmiyor'}`, `Oynadığı takım: ${data.clubName(top)}`] };
   }
 
   return {
@@ -188,10 +190,11 @@ export function createPuzzles(data, rng = Math.random) {
     chainStart: (seen) => fresh(starPool().filter((i) => data.players[i].clubs.length >= 4), seen),
     word,
     isWord: (kind, w) => dictionary[kind]().has(w),
+    isSurname: (w) => surnames().has(w),
     wordPool: (kind, length) => targets[kind]().map((t) => t.word).filter((w) => w.length === length),
     // Havuzları arka planda adım adım hazırlar ki ilk oyuncu beklemesin; arada gelen istekler yanıtlanır
     warm() {
-      const steps = [careerPool, knownCountries, targets.club, targets.player, dictionary.club, dictionary.player];
+      const steps = [careerPool, knownCountries, targets.club, targets.player, dictionary.club, dictionary.player, surnames];
       const next = () => { steps.shift()(); if (steps.length) setImmediate(next); };
       setImmediate(next);
     },

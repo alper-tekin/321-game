@@ -1,36 +1,64 @@
-// İlk 11 ekranı: üstte bulunan isim sayıları, ortada o maçın forma numaralarıyla boş saha. Bulunan isim yerine oturur.
-import { $, answerForm, app, bindAnswerForm, esc, fill, hasMouse, shakeForm } from './ui.js';
-import { searchPlayers } from './search.js';
-import { pitch } from './pitch.js';
+// İlk 11: sahadaki formaya dokunulur, o futbolcunun soyadı harf harf aranır; bulunan isim formanın altına oturur.
 
-let seen = 0; // son gösterilen notun sırası: yanlış cevap bir kez sallanır
+import { $, esc, fill, onAction } from './ui.js';
+import { H, W, label, spots } from './squad.js';
+import { GRASS, clubShirt, kitShirt } from './art.js';
+import { aim, drawLetters, letterBoard, warning } from './letters.js';
 
-function title(team) {
-  const date = new Date(`${team.date}T12:00`).toLocaleDateString('tr-TR', { dateStyle: 'long' });
-  return `<div class="match"><h2>${esc(team.team)}</h2><p>${esc(team.game)}, <span>${esc(team.opponent)} maçı${team.score ? ` (${esc(team.score)})` : ''},</span> ${date}</p></div>`;
+let open = null;    // seçili forma (kadrodaki sıra); null: saha görünür
+let round = null;   // seçim hangi turda yapıldı
+let closing = null; // ismi bulunca ya da hak bitince sahaya dönüş
+let last = null;    // { state, send }
+
+function choose(i) {
+  clearTimeout(closing);
+  closing = null;
+  open = i;
+  draw();
+}
+onAction({ shirt: (v) => { if (!closing) choose(Number(v)); }, field: () => choose(null) });
+
+export function drawLineup(state, send) {
+  if (round !== `${state.code}:${state.round}`) { round = `${state.code}:${state.round}`; clearTimeout(closing); closing = null; open = null; }
+  last = { state, send };
+  draw();
 }
 
-export function renderLineup({ lineup: team }, same, { head, send }) {
-  const { note } = team;
-  if (!same) {
-    app.innerHTML = `<div class="lineup">${head}${title(team)}
-      ${answerForm('Kadrodan bir isim…')}
-      <p class="note-line" id="note" role="status"></p><div id="field"></div></div>`;
-    bindAnswerForm({ search: searchPlayers, submit: (text) => send({ t: 'guess', text }) });
-    if (hasMouse) $('#guess').focus();
-    seen = note?.n ?? 0;
+function draw() {
+  const { state, send } = last;
+  const team = state.lineup;
+  if (!team || state.phase !== 'lineup') return;
+  if (open === null) {
+    aim(null);
+    fill('#sor', header(team));
+    return fill('#tahta', field(team));
   }
-  fill('#note', !note ? 'Numaralar o maçtaki forma numaraları.' : note.ok ? `<b class="me">${esc(note.text)}</b>` : esc(note.text));
-  if (note && note.n !== seen) {
-    seen = note.n;
-    if (!note.ok) shakeForm();
-  }
-  fill('#field', pitch(team, { open: (i) => team.mine.includes(i), fresh: team.mine.at(-1) }));
+  const p = team.players[open], rows = team.tries[open], shirt = open;
+  const found = team.mine.includes(open), out = !found && rows.length >= team.maxTries;
+  aim({ key: `${round}:${open}`, length: p.length, rows, tries: found ? rows.length : team.maxTries, submit: (word) => send({ t: 'letters', shirt, word }), draw });
+  fill('#sor', `${p.no} numaranın soyadı`);
+  fill('#tahta', letterBoard('ilk', `<div class="ustbilgi"><button type="button" class="geri" data-do="field"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg>Sahaya dön</button><p role="status" id="durum"></p><svg class="nofo" viewBox="0 0 64 62" aria-hidden="true">${kitShirt(team.kit, String(p.no))}</svg></div>`));
+  fill('#durum', found ? 'Buldun' : out ? 'Deneme hakkın bitti' : esc(warning() || `${p.length} harf, ${team.maxTries - rows.length} hakkın kaldı`));
+  drawLetters();
+  if (found || out) closing ??= setTimeout(() => choose(null), 900); // sonucu görecek kadar bekle
 }
 
-// Tur sonu: bütün isimler açılır, rengi kimin bulduğunu gösterir
-export function finalPitch(team) {
-  const cls = (i) => (team.mine.includes(i) ? (team.theirs.includes(i) ? 'both' : 'me') : team.theirs.includes(i) ? 'rival' : 'missed');
-  const missed = team.players.some((_, i) => cls(i) === 'missed');
-  return title(team) + pitch(team, { open: () => true, cls }) + (missed ? '<p class="center muted small">Soluk olanları kimse bulamadı.</p>' : '');
+export const header = (t) => `<span class="macbas"><span>${clubShirt(t)}${esc(t.team)}</span><strong>${esc(t.score || '–')}</strong><span>${clubShirt(null)}${esc(t.opponent)}</span></span><small>${esc(t.game)} ${esc(t.date.slice(0, 4))}</small>`;
+
+function tag(p, rows, max) {
+  const known = Array.from({ length: p.length }, (_, n) => rows.find((r) => r.marks[n] === 'g')?.word[n]);
+  return `<span class="et"><b>${known.map((c) => (c ? c.toUpperCase() : '<i></i>')).join('')}</b><em class="${rows.length >= max ? 'bitti' : ''}">${rows.length}</em></span>`;
+}
+
+// Tur sürerken bulunan isimler ve denemeler; tur bitince bütün isimler, kimin bulduğunun rengiyle
+export function field(team) {
+  const where = spots(team.players), done = !!team.theirs;
+  return `<div class="alan kadrom">${GRASS}${team.players.map((p, i) => {
+    const mine = team.mine.includes(i), theirs = team.theirs?.includes(i), rows = team.tries[i], out = rows.length >= team.maxTries;
+    const cls = done ? (mine && theirs ? 'iki11' : mine ? 'ben' : theirs ? 'o' : 'kayip') : mine ? `acik ${i === team.mine.at(-1) ? 'yeni' : ''}` : out ? 'bosa' : '';
+    const inner = `<svg viewBox="0 0 64 62" aria-hidden="true">${kitShirt(team.kit, String(p.no))}</svg>${p.short ? `<span class="et ad">${esc(label(p))}</span>` : tag(p, rows, team.maxTries)}`;
+    const at = `style="left:${(where[i][0] / W * 100).toFixed(1)}%;top:${(where[i][1] / H * 100).toFixed(1)}%"`;
+    return done || mine || out ? `<div class="oyuncu ${cls}" ${at}>${inner}</div>`
+      : `<button type="button" class="oyuncu" data-do="shirt" data-v="${i}" ${at} aria-label="${p.no} numara, ${p.length} harf, ${rows.length} deneme">${inner}</button>`;
+  }).join('')}</div>`;
 }

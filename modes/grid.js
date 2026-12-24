@@ -102,6 +102,10 @@ export const grid = {
     const card = (h) => (h.kind === 'club' ? { kind: 'club', ...data.clubCard(h.i) } : { kind: 'country', name: data.countryName(h.id) });
     return { grid: { rows: play.rows.map(card), cols: play.cols.map(card), cells: play.cells, turn: play.turn, last: play.last, line: play.line } };
   },
+  summary: ({ play, data, endReason, roundWinner }) => ({
+    title: !roundWinner ? 'Berabere' : endReason === 'line' ? 'Üçlüyle bitti' : 'Hata sayısıyla bitti',
+    sub: play.rows.map((h) => headName(data, h)).join(', '),
+  }),
   // Boş kalan kutulara kimler yazılabilirdi?
   result: (room) => ({
     reveal: { cells: room.play.cells.map((c, i) => (c ? null : free(room.play, i).slice(0, 2).map((p) => room.data.players[p].name))) },

@@ -17,7 +17,7 @@ function conn() {
 // game.js'in kullandığı arayüzün en küçük sahte veri kümesi
 const data = {
   clubs: [
-    { id: 'gala', name: 'Galatasaray', country: 'Türkiye', logo: 'https://upload.wikimedia.org/gala.png' },
+    { id: 'gala', name: 'Galatasaray', country: 'Türkiye', kit: ['#fdb912', '#b3082f', 'half'] },
     { id: 'fb', name: 'Fenerbahçe', country: 'Türkiye' },
   ],
   countries: [
@@ -32,7 +32,7 @@ const data = {
   clubCountryPlayers: (club, country) => (club === 0 && country === 'tr' ? [0] : []),
   commonPlayers: () => [],
   clubName: (i) => data.clubs[i]?.name,
-  clubCard: (i) => ({ name: data.clubs[i].name, country: data.clubs[i].country, logo: data.clubs[i].logo ?? null }),
+  clubCard: (i) => ({ name: data.clubs[i].name, country: data.clubs[i].country, kit: data.clubs[i].kit ?? null }),
   lookup: (text) => (text === 'Test Oyuncu' ? 0 : -1),
   match: (text, answers) => {
     const k = data.lookup(text);
@@ -63,8 +63,8 @@ test('iki oyuncu aynı takımı seçerse tur iptal olur', () => {
   assert.ok(state.players.every((p) => p.score === 0), 'kimse puan almamalı');
   // Seçimler açılmış olmalı ki oyuncular neden iptal edildiğini görsün
   assert.ok(state.players.every((p) => p.club?.name === 'Galatasaray'));
-  // Logo URL'si seçim bilgisiyle istemciye iletilmeli
-  assert.ok(state.players.every((p) => p.club?.logo === 'https://upload.wikimedia.org/gala.png'));
+  // Forma renkleri seçim bilgisiyle istemciye iletilmeli
+  assert.ok(state.players.every((p) => p.club?.kit?.[2] === 'half'));
 });
 
 test('farklı takımlar seçilirse tur normal akışta devam eder', () => {
@@ -74,9 +74,9 @@ test('farklı takımlar seçilirse tur normal akışta devam eder', () => {
   const state = lastState(a);
   assert.equal(state.phase, 'countdown');
   assert.notEqual(state.result?.reason, 'sameClub');
-  // Logosu olmayan kulüpte logo null olarak iletilmeli (rakibin kendi görünümünden bakılır;
+  // Rengi bilinmeyen kulüpte forma null olarak iletilmeli (rakibin kendi görünümünden bakılır;
   // geri sayımda rakibin seçimi karşı taraftan görünmez)
-  assert.equal(lastState(b).players.find((p) => p.id === b.player.id).club.logo, null);
+  assert.equal(lastState(b).players.find((p) => p.id === b.player.id).club.kit, null);
   game.rooms.get(code).clearTimer(); // askıda kalan geri sayım zamanlayıcısını kapat
 });
 

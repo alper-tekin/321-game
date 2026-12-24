@@ -3,7 +3,7 @@
 import { normalize } from './normalize.js';
 import { wordsIn } from './words.js';
 
-export let clubs = [];      // [{id, name, country, logo, keys}] popülerlik sırasıyla
+export let clubs = [];      // [{id, name, country, kit, keys}] popülerlik sırasıyla
 export let countries = [];  // [{id, name, keys}] oyuncu sayısına göre popülerlik sırasıyla
 let playerNames = [];       // popülerlik sırasıyla tüm oyuncu isimleri
 let playerKeys = null;      // playerNames'in normalize edilmiş hâli
@@ -11,8 +11,8 @@ let playerKeys = null;      // playerNames'in normalize edilmiş hâli
 const getJson = async (url) => (await fetch(url, { cache: 'no-cache' })).json();
 
 export async function loadClubs() {
-  clubs = (await getJson('/api/clubs')).map(([id, name, country, aliases, logo]) => ({
-    id, name, country, logo: logo || null,
+  clubs = (await getJson('/api/clubs')).map(([id, name, country, aliases, kit]) => ({
+    id, name, country, kit,
     keys: [...new Set([name, ...aliases].map(normalize))],
   }));
 }
@@ -54,7 +54,7 @@ export function searchCountries(q) {
 
 export function searchClubs(q) {
   const n = normalize(q);
-  if (!n) return clubs.slice(0, 8);
+  if (!n) return clubs.filter((c) => c.kit).slice(0, 8); // forması bilinen en ünlü sekiz kulüp
   const scored = [];
   for (const c of clubs) {
     let s = 0;

@@ -1,283 +1,153 @@
-// Yeni modların ekranları: Kariyer ve Ortak takım ipuçları, Zincir, XOX, Wordle tarzı bilmece.
-// Ekran tur başında bir kez kurulur, sonraki durumlarda yalnızca değişen parçalar yenilenir (yazılan metin silinmez).
+// Klasik ve Ülke dışındaki yedi oyunun tahtası, soru cümlesi ve tur sonu. Çerçeve (skor, süre, cevap kutusu, sonuç) match.js'te.
+// Oyun nesnesi: ask(durum) başlık, board(durum, bitti) tahta, open(durum) yazılabilir mi, hint(durum) kutudaki yazı,
+//   search, submit(metin, send), end(durum) tur sonu { title, b, s }, side(durum) sonucun yanı, draw(durum, send) tahtayı kendi çizen oyun
+//   keys: harf klavyesi var; top: telefonda cevap kutusu tahtanın üstünde durur
 
-import { $, answerForm, app, bindAnswerForm, esc, fill, logoImg, toast } from './ui.js';
-import { searchPlayers, searchWords } from './search.js';
-import { finalPitch } from './lineup.js';
-import { normalize } from './normalize.js';
+import { $, esc, fill, onAction, toast } from './ui.js';
+import { searchClubNames, searchPlayers } from './search.js';
+import { PEOPLE, clubShirt, emptyShirt, flag } from './art.js';
+import { aim, drawLetters, letterBoard, letterRow, topLine, warning } from './letters.js';
+import { drawLineup, field } from './lineup.js';
 
-const rivalOf = (state) => state.players.find((p) => p.id !== state.you);
-const whoClass = (state, id) => (id === state.you ? 'me' : 'rival');
+export const meOf = (s) => s.players.find((p) => p.id === s.you);
+export const rivalOf = (s) => s.players.find((p) => p.id !== s.you);
+const tile = (html, cls = '') => `<div class="k ${cls}">${html}</div>`;
+const color = (s, id) => (id === null || id === undefined ? '' : id === s.you ? 'ben' : 'o');
+const rivalName = (s) => esc(rivalOf(s)?.name);
+const won = (s) => s.result.winner === s.you;
+// Bilme yarışının sonucu
+export const guessed = (s) => (!s.result.winner ? (s.result.reason === 'timeout' ? 'Süre doldu' : 'Kimse bulamadı') : won(s) ? 'Bildin, puan senin' : `${rivalName(s)} bildi`);
+const roundWon = (s) => (!s.result.winner ? 'Berabere' : won(s) ? 'Turu kazandın' : `${rivalName(s)} turu kazandı`);
+const list = (names) => `<ul class="dogrular">${names.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
 
-function turnLine(state, turn, mine) {
-  return turn === state.you
-    ? `<b class="my-turn">${mine}</b>`
-    : `<span class="spinner"></span> ${esc(rivalOf(state).name)} düşünüyor…`;
-}
+// ---------- Kariyer ----------
 
-// ---------- Kariyer ve Ortak takım: tahmin ekranının üstündeki soru ----------
+const career = {
+  ask: () => 'Bu futbolcu kim?', open: () => true, hint: () => 'Futbolcu yaz', search: searchPlayers,
+  submit: (text, send) => send({ t: 'guess', text }),
+  board(s, done) {
+    const { clubs, country } = s.career;
+    const cols = clubs.length <= 4 ? 2 : clubs.length <= 6 ? 3 : 4, rows = Math.ceil(clubs.length / cols), last = clubs.findLastIndex(Boolean);
+    const shade = (i) => ((i % cols) + Math.floor(i / cols)) % 2 ? 'b' : '';
+    return `<div class="alan kariyer ${clubs.length > 6 || clubs.some((c) => c?.name.length > 24) ? 'uzunad' : ''}" style="--c:${cols};--r:${rows}">${Array.from({ length: cols * rows }, (_, i) => {
+      const c = clubs[i];
+      if (i >= clubs.length) return tile('', shade(i));
+      return c ? tile(`${clubShirt(c)}<span>${esc(c.name)}</span>`, `${shade(i)} ${!done && i === last ? 'ac' : ''}`) : tile(`${emptyShirt('?')}<span>&nbsp;</span>`, `kapali ${shade(i)}`);
+    }).join('')}${tile(`<span>${country ? `Ülkesi: ${esc(country)}` : 'Son ipucu ülkesi'}</span>`, `ulke ${!done && country ? 'belli' : ''}`)}</div>`;
+  },
+  end: (s) => ({ title: guessed(s), b: esc(s.result.reveal.name), s: s.result.winner ? '' : 'Kimse bulamadı' }),
+  side: () => '',
+};
 
-// club: tur bitince boş armaya oturan ortak takım
-export function clue(state, club) {
-  if (state.career) {
-    const { clubs, country } = state.career;
-    return `
-      <div class="career">
-        ${clubs.map((c) => (c
-          ? `<div class="career-club">${logoImg(c.logo, 'club-logo')}<span>${esc(c.name)}</span></div>`
-          : '<div class="career-club closed" aria-label="Henüz açılmadı">?</div>')).join('')}
-      </div>
-      <p class="center clue-hint">${country ? `Ülkesi: <b>${esc(country)}</b>` : '<span class="muted">Son ipucu: ülkesi</span>'}</p>`;
-  }
-  const { players, hint } = state.common;
-  const card = (p) => `<div class="club-card"><span class="name">${esc(p.name)}</span><span class="muted small">${esc(p.country ?? '')}</span></div>`;
-  return `
-    <div class="versus">${card(players[0])}<span class="slot crest ${club ? 'filled' : ''}">${club ? logoImg(club.logo, 'badge') : '?'}</span>${card(players[1])}</div>
-    <p class="center clue-hint">${hint ? `İpucu: <b>${esc(hint)}</b> takımı` : '<span class="muted">Hangi takımda ikisi de oynadı?</span>'}</p>`;
-}
+// ---------- Ortak takım ----------
+
+const common = {
+  ask: () => 'İkisi de hangi takımda oynadı?', open: () => true, hint: () => 'Takım yaz', search: searchClubNames,
+  submit: (text, send) => send({ t: 'guess', text }),
+  board: (s, done) => `<div class="alan ortak">${s.common.players.map((p, i) => tile(`${PEOPLE[i]}<span>${esc(p.name)}</span><span class="kim">${esc(p.country ?? '')}</span>`, i ? 'b' : '')).join('')}${done ? '' : tile(`<span>${s.common.hint ? `İpucu: ${esc(s.common.hint)} takımı` : '10 saniye sonra ipucu'}</span>`, `ulke ${s.common.hint ? 'belli' : ''}`)}</div>`,
+  end: (s) => ({ title: guessed(s), b: s.result.winner ? esc(s.result.guess?.name) : 'Kimse bulamadı', s: s.result.winner ? '' : 'Puan değişmedi' }),
+  side: (s) => { const { clubs } = s.result.reveal; return `<h2>${clubs.length > 1 ? 'Ortak takımlar' : 'Ortak takım'}</h2><div class="kapilar az">${clubs.map((c) => tile(`${clubShirt(c)}<span>${esc(c.name)}</span>`)).join('')}</div>`; },
+};
 
 // ---------- Zincir ----------
 
-const chainClubs = (c) => c.clubs.map((k) => `<span class="chip ${k.open ? '' : 'burned'}">${logoImg(k.logo, 'logo-xs')}${esc(k.name)}</span>`).join('');
-
-const chainLinks = (state, max) => [...state.chain.links].reverse().slice(0, max).map((l) => `
-  <div class="link-row ${l.by ? whoClass(state, l.by) : ''}">
-    <b>${esc(l.name)}</b>${l.club ? `<span class="muted small">${esc(l.club)}</span>` : '<span class="muted small">başlangıç</span>'}
-  </div>`).join('');
-
-export function renderChain(state, same, { head, send }) {
-  const { chain } = state;
-  const mine = chain.turn === state.you;
-  if (!same) {
-    app.innerHTML = `
-      ${head}
-      <div class="card stack center" id="chain-now"></div>
-      <div class="status-line" id="turn"></div>
-      ${answerForm('Futbolcu adı…')}
-      <p class="note-line" id="chain-note" role="status"></p>
-      <div class="chain-links" id="chain-links"></div>`;
-    bindAnswerForm({ search: searchPlayers, submit: (text) => { send({ t: 'say', text }); } });
-  }
-  fill('#chain-now', `<p class="muted small">Yanmamış kulüplerinden birinde oynamış birini söyle</p><div class="big-name">${esc(chain.name)}</div><div class="chips">${chainClubs(chain)}</div>`);
-  fill('#turn', turnLine(state, chain.turn, 'Sıra sende'));
-  fill('#chain-note', esc(chain.note ?? ''));
-  fill('#chain-links', chainLinks(state));
-  $('#guess').placeholder = mine ? 'Futbolcu adı…' : 'Rakibin sırası';
-  setTurn(mine, true);
-}
-
-// Sıra bende değilken form kapanır; sıra gelince (istenirse) imleç hazır olur
-function setTurn(mine, focus) {
-  const input = $('#guess');
-  const was = input.dataset.on === '1';
-  input.disabled = $('#guess-send').disabled = !mine;
-  input.dataset.on = mine ? '1' : '';
-  if (mine !== was) input.value = '';
-  if (mine && !was) {
-    if (focus) input.focus({ preventScroll: true });
-    navigator.vibrate?.(60);
-  }
-}
+const chain = {
+  ask: (s) => (s.chain.turn === s.you ? `${esc(s.chain.name)} ile kim oynadı?` : `Sıra ${rivalName(s)} adında`),
+  open: (s) => s.chain.turn === s.you, hint: (s) => (s.chain.turn === s.you ? 'Futbolcu yaz' : 'Rakibin sırası'), search: searchPlayers,
+  submit: (text, send) => { send({ t: 'say', text }); return false; }, // kabul edilince sıra geçer ve kutu boşalır; yanlışta düzeltilebilsin
+  board(s, done) {
+    const { clubs, links, name, reopened } = s.chain;
+    const layout = clubs.length > 8 ? 'yigin' : clubs.length > 4 ? 'cok' : '';
+    return `<div class="alan zincirim"><div class="simdi ${color(s, links.at(-1)?.by)}"><b>${esc(name)}</b></div>
+      <div class="kapilar ${layout}" style="--s:${Math.ceil(clubs.length / 2)}">${clubs.map((c) => tile(`${clubShirt(c)}<span>${esc(c.name)}</span>${c.open ? '' : '<small>kullanıldı</small>'}`, c.open ? '' : 'yandi')).join('')}</div>
+      ${done ? '' : `<div class="iz">${reopened ? '<em>Kulübü kalmadığı için yeniden açıldı</em>' : links.slice(0, -1).slice(-3).map((l) => `<span class="${color(s, l.by)}">${esc(l.name)}</span>`).join('') || '<em>Zincirin ilk futbolcusu</em>'}</div>`}</div>`;
+  },
+  end: (s) => ({
+    title: s.result.reason === 'chainLimit' ? 'Berabere' : roundWon(s),
+    b: s.result.reason === 'chainLimit' ? 'Zincir hiç kopmadı' : won(s) ? `${rivalName(s)} takıldı` : 'Süren doldu',
+    s: `Zincir ${s.result.reveal.total} halka sürdü`,
+  }),
+  side: (s) => (s.result.reveal.options.length && s.result.reason !== 'chainLimit' ? `<h2>Söylenebilirdi</h2>${list(s.result.reveal.options)}` : ''),
+};
 
 // ---------- XOX ----------
 
-let picked = null; // seçili kutu
+let picked = null;    // seçili kutu
 let pickedFor = null; // seçim hangi tur ve sıra için yapıldı
-
-function boardHtml(state, examples) {
-  const { rows, cols, cells, line, turn } = state.grid;
-  const playing = state.phase === 'grid' && turn === state.you;
-  const at = playing && !examples && picked !== null ? [Math.floor(picked / 3), picked % 3] : [];
-  const dir = line && { 1: 'row', 3: 'col', 4: 'down', 2: 'up' }[line[1] - line[0]];
-  const headCell = (h, on) => `<div class="head ${on ? 'on' : ''}">${h.logo ? logoImg(h.logo, 'head-logo') : h.kind === 'country' ? '<span class="head-flag">🌍</span>' : ''}<span>${esc(h.name)}</span></div>`;
-  const cell = (i) => {
-    const c = cells[i];
-    const where = `${rows[Math.floor(i / 3)].name} ve ${cols[i % 3].name}`;
-    if (c) return `<div class="cell ${whoClass(state, c.by)} ${line?.includes(i) ? `won ${dir}` : ''}" aria-label="${esc(where)}: ${esc(c.name)}"><i>${c.by === state.players[0].id ? 'X' : 'O'}</i><span>${esc(c.name)}</span></div>`;
-    if (examples) return `<div class="cell example">${examples[i].map((n) => `<span>${esc(n)}</span>`).join('')}</div>`;
-    return `<button class="cell ${picked === i ? 'picked' : ''}" data-cell="${i}" ${playing ? '' : 'disabled'} aria-label="${esc(where)}, boş kutu" aria-pressed="${picked === i}"></button>`;
-  };
-  return `<div class="board"><div></div>${cols.map((c, x) => headCell(c, x === at[1])).join('')}${rows.map((r, y) => headCell(r, y === at[0]) + [0, 1, 2].map((x) => cell(y * 3 + x)).join('')).join('')}</div>`;
-}
-
-function lastMove(state) {
-  const { last } = state.grid;
-  if (!last) return '';
-  const mine = last.by === state.you;
-  if (!last.text) return mine ? 'Süren doldu, sıra geçti.' : `${esc(rivalOf(state).name)} süreyi doldurdu.`;
-  return `<b class="${whoClass(state, last.by)}">${mine ? 'Sen' : esc(rivalOf(state).name)}</b>: ${last.ok ? `${esc(last.text)} ✓` : `<s>${esc(last.text)}</s> ${esc(last.note)}`}`;
-}
-
-let gridState = null; // tıklama dinleyicisi tur boyunca aynı kalır, durumu buradan okur
-
-function drawBoard() {
-  const { grid, you } = gridState;
-  const where = picked === null ? null : `${grid.rows[Math.floor(picked / 3)].name} + ${grid.cols[picked % 3].name}`;
-  fill('#board', boardHtml(gridState));
-  fill('#turn', turnLine(gridState, grid.turn, where ? esc(where) : 'Sıra sende: bir kutu seç'));
-  $('#guess').placeholder = grid.turn !== you ? 'Rakibin sırası' : where ? 'İkisine de uyan futbolcu…' : 'Önce bir kutu seç…';
-}
-
-export function renderGrid(state, same, { head, send }) {
-  const turnKey = `${state.round}:${state.deadline}`;
-  if (pickedFor !== turnKey) { picked = null; pickedFor = turnKey; }
-  gridState = state;
-  if (!same) {
-    app.innerHTML = `
-      ${head}
-      <div id="board"></div>
-      <div class="status-line" id="turn"></div>
-      ${answerForm('Önce bir kutu seç…')}
-      <p class="note-line" id="last" role="status"></p>`;
-    bindAnswerForm({
-      search: searchPlayers,
-      submit(text) {
-        if (picked === null) { toast('Önce tahtadan bir kutu seç.'); return false; }
-        send({ t: 'mark', cell: picked, text });
-        return false; // isim bulunamazsa düzeltilebilsin; sıra geçince kutu zaten temizlenir
-      },
-    });
-    $('#board').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-cell]');
-      if (!btn) return;
-      picked = Number(btn.dataset.cell);
-      drawBoard();
-      $('#guess').focus();
-    });
-  }
-  drawBoard();
-  fill('#last', lastMove(state));
-  setTurn(state.grid.turn === state.you, false); // önce kutu seçilir, odak o zaman verilir
-}
-
-// ---------- Wordle tarzı bilmece ----------
-
-const KEYS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
-const MARK_NAME = { g: 'yerinde', y: 'başka yerde', x: 'yok' };
-let typed = '';
-let current = null; // klavye dinleyicisinin kullandığı son durum ve gönderici
-
-const tile = (ch, mark) => `<span class="tile ${mark ? `m-${mark}` : ch ? 'typed' : ''}" ${mark ? `aria-label="${ch}, ${MARK_NAME[mark]}"` : ''}>${esc(ch.toUpperCase())}</span>`;
-
-function wordBoard({ length, tries, mine }, live) {
-  const rows = Array.from({ length: tries }, (_, r) => {
-    const row = mine[r];
-    const text = row ? row.word : live && r === mine.length ? typed : '';
-    return `<div class="tiles">${Array.from({ length }, (_, i) => tile(text[i] ?? '', row?.marks[i])).join('')}</div>`;
-  });
-  return `<div class="wordle" style="--n:${length}">${rows.join('')}</div>`;
-}
-
-const miniBoard = ({ length, tries, theirs }) => `<div class="mini" style="--n:${length}" aria-hidden="true">${Array.from({ length: tries }, (_, r) => Array.from({ length }, (_, i) => `<i class="${theirs[r] ? `m-${theirs[r].marks[i]}` : ''}"></i>`).join('')).join('')}</div>`;
-
-function keyboard({ mine }) {
-  const best = {}; // harfin bilinen en iyi durumu
-  for (const { word, marks } of mine) [...word].forEach((ch, i) => { if (!best[ch] || marks[i] === 'g' || (marks[i] === 'y' && best[ch] === 'x')) best[ch] = marks[i]; });
-  const key = (k, label = k.toUpperCase(), cls = '') => `<button type="button" class="key ${cls} ${best[k] ? `m-${best[k]}` : ''}" data-key="${k}"${best[k] ? ` aria-label="${k}, ${MARK_NAME[best[k]]}"` : ''}>${label}</button>`;
-  return KEYS.map((row, i) => `<div class="keys">${i === 2 ? key('enter', 'Gönder', 'wide') : ''}${[...row].map((k) => key(k)).join('')}${i === 2 ? key('back', '⌫', 'wide') : ''}</div>`).join('');
-}
-
-function press(k) {
-  const { state, send } = current;
-  const { kind, length, mine, tries } = state.wordle;
-  if (mine.length >= tries) return;
-  if (k === 'back') typed = typed.slice(0, -1);
-  else if (k === 'enter') {
-    if (typed.length < length) return toast(`${length} harfli bir kelime yaz.`);
-    return send({ t: 'word', word: typed });
-  } else if (typed.length < length) typed += k;
-  fill('#word-board', wordBoard(state.wordle, true));
-  fill('#word-suggest', searchWords(kind, length, typed).filter((w) => w !== typed).map((w) => `<button type="button" class="chip" data-word="${w}">${w.toUpperCase()}</button>`).join(''));
-}
-
-document.addEventListener('keydown', (e) => {
-  if (current?.state.phase !== 'wordle' || !$('#word-board') || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'Enter' && e.target.closest?.('button')) return; // odaktaki düğmenin kendi tıklaması çalışsın
-  const k = e.key === 'Enter' ? 'enter' : e.key === 'Backspace' ? 'back' : e.key.length === 1 ? normalize(e.key) : '';
-  if (!/^([a-z]|enter|back)$/.test(k)) return;
-  e.preventDefault();
-  press(k);
+let redraw = () => {};
+onAction({
+  cell(v) {
+    picked = Number(v);
+    redraw();
+    $('#guess')?.focus({ preventScroll: true });
+  },
 });
+const place = (g, i) => `${g.rows[Math.floor(i / 3)].name} ve ${g.cols[i % 3].name}`;
+const headTile = (h, on) => tile(`${h.kind === 'country' ? flag(h.name) : clubShirt(h)}<span>${esc(h.name)}</span>`, `bas ${on ? 'on' : ''}`);
 
-export function renderWordle(state, same, { head, send }) {
-  const w = state.wordle;
-  const rival = rivalOf(state);
-  if (!same || current?.state.wordle?.mine.length !== w.mine.length) typed = ''; // kelime kabul edildi ya da yeni tur
-  current = { state, send };
-  if (!same) {
-    app.innerHTML = `
-      ${head}
-      <div class="wordle-top"><div id="mini"></div><div id="word-hints"></div></div>
-      <div id="word-board"></div>
-      <div class="chips" id="word-suggest"></div>
-      <div class="kb" id="kb"></div>`;
-    $('#kb').addEventListener('click', (e) => { const b = e.target.closest('[data-key]'); if (b) press(b.dataset.key); });
-    $('#kb').addEventListener('mousedown', (e) => e.preventDefault()); // odak düğmede kalıp Enter'ı yutmasın
-    $('#word-suggest').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-word]');
-      if (b) { typed = b.dataset.word; press('enter'); fill('#word-board', wordBoard(current.state.wordle, true)); }
-    });
-  }
-  const out = w.mine.length >= w.tries;
-  fill('#mini', `${miniBoard(w)}<span class="small rival-name">${esc(rival.name)} ${w.theirs.length}/${w.tries}</span>`);
-  fill('#word-hints', `
-    <p><b>${w.kind === 'club' ? 'Gizli takım' : 'Gizli futbolcunun soyadı'}</b>: ${w.length} harf</p>
-    ${w.hints.map((h) => `<p>${esc(h)}</p>`).join('') || '<p class="muted small">30 saniye sonra ipucu gelecek. Ş=S, Ç=C, Ğ=G.</p>'}
-    ${out ? '<p class="muted small">Hakkın bitti, rakip hâlâ arıyor.</p>' : w.theirs.length >= w.tries ? '<p class="small my-turn">Rakibin hakkı bitti, süren kısaldı!</p>' : ''}`);
-  fill('#word-board', wordBoard(w, true));
-  if (!typed) fill('#word-suggest', '');
-  fill('#kb', keyboard(w));
-}
-
-// ---------- Tur sonucu ----------
-
-// Moda göre başlık ve açıklama; null dönerse app.js'teki ortak metin kullanılır
-export function resultText(state) {
-  const { result: r, mode } = state;
-  const won = r.winner === state.you;
-  const name = esc(state.players.find((p) => p.id === r.winner)?.name ?? '');
-  const line = (mineText, theirs) => (won ? mineText : theirs);
-  switch (mode) {
-    case 'lineup': return {
-      title: r.winner ? line('Turu aldın! +1', `${name} turu aldı`) : 'Berabere',
-      sub: `<b class="me-name">Mavileri</b> yalnız sen, <b class="rival-name">turuncuları</b> yalnız ${esc(rivalOf(state).name)}, <b class="both-name">yeşilleri</b> ikiniz buldunuz.`,
+const grid = {
+  top: true, search: searchPlayers,
+  before(s, again) {
+    const key = `${s.code}:${s.round}:${s.deadline}`;
+    if (pickedFor !== key) { picked = null; pickedFor = key; }
+    redraw = again;
+  },
+  ask: (s) => (s.grid.turn !== s.you ? `Sıra ${rivalName(s)} adında` : picked === null ? 'Sıra sende, bir kutu seç' : `${esc(place(s.grid, picked))}: kim?`),
+  open: (s) => s.grid.turn === s.you && picked !== null,
+  hint: (s) => (s.grid.turn !== s.you ? 'Rakibin sırası' : picked === null ? 'Önce bir kutu seç' : 'Futbolcu yaz'),
+  submit(text, send) {
+    if (picked === null) { toast('Önce tahtadan bir kutu seç.'); return false; }
+    send({ t: 'mark', cell: picked, text });
+    return false; // isim bulunamazsa düzeltilebilsin; sıra geçince kutu zaten temizlenir
+  },
+  board(s, done) {
+    const { rows, cols, cells, line, turn } = s.grid;
+    const at = done || picked === null ? [] : [Math.floor(picked / 3), picked % 3];
+    const cell = (i) => {
+      const c = cells[i];
+      if (c) return tile(`<span>${esc(c.name)}</span>`, `${c.by === s.you ? 'X' : 'O'} ${line ? (line.includes(i) ? 'cizgi' : 'sonuk') : ''}`);
+      if (done) return tile((s.result.reveal?.cells[i] ?? []).map((n) => `<span>${esc(n)}</span>`).join(''), 'ornek');
+      return `<button type="button" class="k kutu ${picked === i ? 'secik' : ''}" data-do="cell" data-v="${i}" ${turn === s.you ? '' : 'disabled'} aria-pressed="${picked === i}" aria-label="${esc(place(s.grid, i))}, boş kutu"></button>`;
     };
-    case 'career': return r.reason === 'timeout' ? { title: 'Süre doldu', sub: `Aranan oyuncu: <b>${esc(r.reveal.name)}</b>` } : null;
-    case 'chain':
-      return r.reason === 'chainLimit'
-        ? { title: 'Zincir bitmedi!', sub: 'En uzun zincire ulaştınız, tur berabere.' }
-        : { title: line('Rakip takıldı! +1', 'Süren doldu'), sub: `Zincir: ${r.reveal.total} halka` };
-    case 'grid': {
-      const end = { line: line('Üçledin.', 'Üçledi.'), full: 'Tahta doldu', stalemate: 'İki taraf da tıkandı' }[r.reason];
-      if (!r.winner) return { title: 'Berabere', sub: `${end}, hata sayınız eşit. Kimse puan almadı.` };
-      return { title: line('Turu aldın! +1', `${name} turu aldı`), sub: r.reason === 'line' ? end : `${end}, daha az hata yapan kazandı.` };
-    }
-    case 'wordleClub':
-    case 'wordlePlayer':
-      return {
-        title: r.winner ? line('Sen buldun! +1', `${name} buldu`) : r.reason === 'timeout' ? 'Süre doldu' : 'Kimse bulamadı',
-        sub: `Cevap: <b>${esc(r.reveal.word.toUpperCase())}</b> (${esc(r.reveal.name)})`,
-      };
-    default: return null;
-  }
-}
+    return `<div class="alan xox">${tile('', 'bas')}${cols.map((c, x) => headTile(c, x === at[1])).join('')}${rows.map((r, y) => headTile(r, y === at[0]) + [0, 1, 2].map((x) => cell(y * 3 + x)).join('')).join('')}</div>`;
+  },
+  end: (s) => ({
+    title: roundWon(s),
+    b: { line: 'Üçlü tamam', full: 'Tahta doldu', stalemate: 'İki taraf da tıkandı' }[s.result.reason] ?? '',
+    s: s.result.reason === 'line' ? '' : s.result.winner ? 'Daha az hata yapan kazandı' : 'Hata sayınız eşit, puan yok',
+  }),
+  side: (s) => (s.result.reveal?.cells.some((c) => c?.length) ? '<p>Boş kutularda örnek cevaplar yazıyor.</p>' : ''),
+};
 
-export function resultBody(state) {
-  const { result: r, mode } = state;
-  const names = (title, list) => (list.length ? `<div class="card stack"><h3>${title}</h3><div class="answer-list">${list.map((n) => `<span>${esc(n)}</span>`).join('')}</div></div>` : '');
-  switch (mode) {
-    case 'lineup': return finalPitch(state.lineup);
-    case 'career': return clue(state);
-    case 'common': return clue({ ...state, common: { ...state.common, hint: null } }, r.reveal.clubs[0]).replace(/<p class="center clue-hint">.*<\/p>/s, '')
-      + `<div class="card stack"><h3>${r.reveal.clubs.length > 1 ? 'Ortak takımlar' : 'Ortak takım'}</h3><div class="chips">${r.reveal.clubs.map((c) => `<span class="chip">${logoImg(c.logo, 'logo-xs')}${esc(c.name)}</span>`).join('')}</div></div>`;
-    case 'chain': return names(`${esc(state.chain.name)} için söylenebilirdi`, r.reveal.options)
-      + `<div class="card stack"><h3>Son halkalar</h3><div class="chain-links">${chainLinks(state, 5)}</div></div>`;
-    case 'grid': return `${boardHtml(state, r.reveal.cells.map((c) => c ?? []))}${r.reveal.cells.some(Boolean) ? '<p class="center muted small">Boş kutularda örnek cevaplar görünüyor.</p>' : ''}`;
-    case 'wordleClub':
-    case 'wordlePlayer': {
-      const board = (who, rows) => `<div class="stack"><p class="center small ${who === 'Sen' ? 'me-name' : 'rival-name'}">${esc(who)}</p>${wordBoard({ ...state.wordle, tries: Math.max(1, rows.length), mine: rows }, false)}</div>`;
-      return `<div class="two-boards">${board('Sen', state.wordle.mine)}${board(rivalOf(state).name, state.wordle.theirs)}</div>`;
-    }
-    default: return null;
-  }
-}
+// ---------- Bilmeceler ----------
+
+const wordle = {
+  keys: true,
+  ask: (s) => `${s.wordle.length} harfli ${s.wordle.kind === 'club' ? 'gizli takım' : 'gizli soyadı'}`,
+  draw(s, send) {
+    const w = s.wordle, out = w.mine.length >= w.tries;
+    const again = () => wordle.draw(s, send);
+    aim({ key: `${s.code}:${s.round}:${s.mode}`, length: w.length, rows: w.mine, tries: w.tries, words: w.kind, submit: (word) => send({ t: 'word', word }), draw: again });
+    fill('#tahta', letterBoard('', '<div class="ustbilgi" id="durum"></div>'));
+    fill('#durum', `<div class="mini" style="--n:${w.length}" aria-hidden="true">${Array.from({ length: w.tries * w.length }, (_, i) => `<i class="${w.theirs[Math.floor(i / w.length)]?.marks[i % w.length] ?? ''}"></i>`).join('')}</div>
+      ${topLine(`${rivalName(s)}: ${w.theirs.length}/${w.tries} deneme`, warning() || (out ? 'Hakkın bitti, rakibin hâlâ arıyor' : `${w.theirs.length >= w.tries ? 'Rakibin hakkı bitti, süren kısaldı. ' : ''}${w.hints.length ? w.hints.join(', ') : '30 saniye sonra ipucu gelir'}`))}`);
+    drawLetters();
+  },
+  board: (s) => `<div class="alan ikitahta">${[['ben', meOf(s), s.wordle.mine], ['o', rivalOf(s), s.wordle.theirs]].map(([cls, p, rows]) => `<div class="k"><span class="${cls}">${esc(p.name)}</span><div class="harfler" style="--n:${s.wordle.length}">${rows.map((r) => letterRow(r.word, r.marks, s.wordle.length)).join('') || '<em>Deneme yok</em>'}</div></div>`).join('')}</div>`,
+  end: (s) => ({ title: guessed(s), b: esc(s.result.reveal.name), s: s.result.winner ? `${s.result.reveal.tries}. denemede bulundu` : 'Kimse bulamadı' }),
+  side: () => '<p>Yeşil harf doğru yerde, sarı harf kelimede var ama yeri farklı.</p>',
+};
+
+// ---------- İlk 11 ----------
+
+const lineup = {
+  keys: true,
+  counts: (s) => [s.lineup?.mine.length ?? 0, s.lineup?.count ?? 0], // skor tahtasındaki büyük rakamlar
+  ask: () => '', // başlığı lineup.js yazar
+  draw: drawLineup,
+  board: (s) => field(s.lineup),
+  end: (s) => ({ title: roundWon(s), b: `${s.lineup.mine.length} – ${s.lineup.count}`, s: 'Bulunan futbolcu sayısı' }),
+  side: (s) => `<ul class="anahtar"><li class="ben">Yalnız ${esc(meOf(s).name)} buldu</li><li class="o">Yalnız ${rivalName(s)} buldu</li><li class="iki11">İkiniz de buldunuz</li><li>Kimse bulamadı</li></ul>`,
+};
+
+export const BOARDS = { grid, career, chain, common, wordleClub: wordle, wordlePlayer: wordle, lineup };

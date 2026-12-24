@@ -9,7 +9,7 @@ account keeps your match history, badges and Elo rating.
 ## How to play
 
 1. Create a room and share the 4-digit code (or the invite link) with a friend, or press
-   **Bilgisayara karşı oyna** to play against the computer (easy, medium or hard).
+   **Bilgisayar** and then **Maçı başlat** to play against the computer (easy, medium or hard).
 2. The host picks a game and a target score. First to the target wins the match.
 3. After a match the host can switch to another game without leaving the room.
 
@@ -19,10 +19,10 @@ account keeps your match history, badges and Elo rating.
 | **Ülke** (country) | One player picks a club, the other a country; roles alternate. Name a player who has played for that club **and is from that country** (the national team they represented if they have one, otherwise their nationality). |
 | **XOX** (tic-tac-toe) | A 3×3 board with clubs and countries on its edges. On your turn, claim a cell by naming a player who fits both its row and its column. A wrong answer passes the turn. Three in a row wins; if the board fills up, fewer mistakes wins. |
 | **Kariyer** (career) | A hidden player's clubs are revealed one by one, from obscure to famous, then their country. First to name the player scores. |
-| **Zincir** (chain) | Take turns naming a player who shares a club with the previous one. The linking club is burned, and the clock gets shorter as the chain grows. Whoever gets stuck loses the round. |
+| **Zincir** (chain) | Take turns naming a player who shares a club with the previous one. The linking club is burned; if that leaves the new player without a usable club (one-club players such as Totti), their clubs reopen. The clock gets shorter as the chain grows. Whoever gets stuck loses the round. |
 | **Ortak takım** (common club) | Two players are shown. First to name a club both have played for scores. |
 | **Takım bilmecesi** / **Futbolcu bilmecesi** | Wordle-style: both players race to find the same hidden club or footballer surname in six tries. You see your rival's colours, not their letters. |
-| **İlk 11** (starting XI) | The starting line-up of a real match (a final, a World Cup or a Euro game) with only the shirt numbers showing. In 90 seconds, name as many of the eleven as you can; you only see how many your rival has found. Whoever finds more takes the round; at the end every name is revealed with who found it. |
+| **İlk 11** (starting XI) | The starting line-up of a real match (a final, a World Cup or a Euro game) with only the shirt numbers showing. Tap a shirt and work out that player's surname letter by letter (up to six tries each); green letters are in place, yellow ones are elsewhere in the name. You have three minutes and only see how many your rival has found. Whoever finds more takes the round; at the end every name is revealed with who found it. |
 
 Small typos and surname-only answers are accepted (`snejder` → Wesley Sneijder), and so are everyday club
 names (`roma`, `fener`, `man city`). A name that isn't in the database never costs a turn; a real but wrong
@@ -108,8 +108,8 @@ Club and player data is built from three open sources and saved to `data/footbal
 3. **Wikipedia current squads** (CC BY-SA): squad templates from English Wikipedia club pages,
    which pick up new transfers quickly.
 
-Club logos are also fetched at build time as small (144 px) thumbnail URLs from the clubs' English
-Wikipedia page images; clubs without an image simply have no logo in the game.
+The game shows clubs as drawn shirts, not logos. `data/kits.json` holds the colours and pattern of about
+1,500 clubs by Wikidata ID (`[colour, colour, pattern]`); clubs without an entry get a grey shirt.
 
 To rebuild the data (intermediate results are cached in `scripts/.cache`; a run with an empty cache can take
 long because Wikipedia limits the request rate):
@@ -148,14 +148,13 @@ caught up.
 | `puzzles.js` | Generates questions: careers, player pairs, boards, chain starts and hidden words |
 | `bot.js` | The computer opponent's knowledge, speed and error rate per difficulty level |
 | `data.js` | Loads the dataset, finds common players and checks answers |
-| `public/` | Mobile-first browser client: `app.js` (connection, classic screens, results), `start.js` (home and room screen), `stage.js` and `pitch.js` (the self-playing sample and the line-up pitch), `play.js` and `lineup.js` (the other games), `account.js` (sign-in, profile, leaderboard), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server) |
+| `public/` | Browser client without a build step: `app.js` (connection, routing, clocks), `start.js` (home and room), `stage.js` (the self-playing sample), `match.js` (score, picks, answers, results), `play.js` and `lineup.js` (the boards), `letters.js` (letter grid and keyboard), `account.js` (sign-in, profile, leaderboard), `shell.js` (game list and toolbar), `art.js` and `badges.js` (drawn shirts, flags, icons), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server), `site.css` (all styles) |
 | `scripts/build-data.mjs`, `scripts/build-lineups.mjs` | Data build scripts |
 | `test/` | Room and mode rules, forfeits, question generation, computer opponent, answer matching against the real dataset, line-up data, accounts and Elo against an in-process Postgres, and the HTTP / WebSocket server end to end |
 
 ## Themes
 
-Four selectable themes are available via the 🎨 button in the top-right corner: **Night Match**
-(default), **Retro Poster**, **Light** and **Neon**. The choice is stored in the browser.
+The **Tema** button switches between grey (default) and light. The choice is stored in the browser.
 
 ## Tests
 
