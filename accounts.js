@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { normalize } from './public/normalize.js';
 import { MODES } from './modes/index.js';
 import { PAIR_WINDOW_HOURS, START_RATING, pairFactor, winnerGain } from './elo.js';
-import { badgeInfo, newBadges } from './badges.js';
+import { BADGES, badgeInfo, newBadges } from './badges.js';
 import { createLimiter, createSemaphore } from './limits.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -191,6 +191,7 @@ export function createAccounts(db, { cost = PASSWORD_COST, clock = Date.now, lim
         all: stat(all),
         modes: Object.fromEntries(MODE_IDS.map((m) => [m, stat(stats.find((s) => s.mode === m))])),
         badges: badges.map((b) => ({ ...badgeInfo(b.badge), at: new Date(b.earned_at).toISOString() })).filter((b) => b.id),
+        catalog: BADGES.map(({ id, name, desc }) => ({ id, name, desc })), // kazanılmamış rozetler de soluk görünsün
         history: history.map((m) => {
           const me = m.p1_user === u.id ? 1 : 2, them = 3 - me;
           return {

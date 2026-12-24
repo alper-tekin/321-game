@@ -92,12 +92,13 @@ function draw() {
          ${[['friend', 'Arkadaş'], ['bot', 'Bilgisayar'], ['code', 'Kodum var']].map(([id, text]) => `<button type="button" data-rival="${id}" aria-pressed="${pick.rival === id}">${text}</button>`).join('')}
        </div>${isBot() ? segment('level', 'Bilgisayarın seviyesi', LEVELS, pick.level) : ''}`
     : isBot() ? `<div class="target"><span>Bilgisayar</span>${segment('level', 'Bilgisayarın seviyesi', LEVELS, room.level)}</div>`
-    : full ? `<p class="chosen">${esc(rival.name)}</p>`
+    : full ? `<p class="chosen">${esc(rival.name)}${rival.elo ? ` <small class="elo-tag">${rival.elo}</small>` : ''}</p>${room.rated ? '<p class="rated-note">Elo maçı: ikinizin de hesabı var</p>' : ''}`
     : `<p class="code-line"><b>${room.code}</b><span class="status-line"><span class="spinner"></span>Rakip bekleniyor</span></p>`);
 
   // 1: başla
   const name = tools.store.get('name') || '';
-  const nameField = `<input id="name" maxlength="16" autocomplete="nickname" placeholder="Adın" aria-label="Adın" value="${esc(name)}">`;
+  // Hesapla girildiyse ad sorulmaz: oyuncu hesabın adıyla oynar
+  const nameField = tools.user ? '' : `<input id="name" maxlength="16" autocomplete="nickname" placeholder="Adın" aria-label="Adın" value="${esc(name)}">`;
   const target = room && isHost() ? `<div class="target"><span>Kaç puanda bitsin?</span>${segment('target', 'Kaç puanda bitsin?', room.targets.map((n) => [n, n]), room.target)}</div>` : '';
   fill('#go', room
     ? (!isHost() ? `<p class="status-line left"><span class="spinner"></span>${room.target} puana ulaşan kazanır</p>`
@@ -105,7 +106,7 @@ function draw() {
     : invited ? `<form>${nameField}<input type="hidden" id="code" value="${esc(invited)}"><button class="primary">Odaya gir</button></form>`
     : pick.rival === 'code' ? `<form>${nameField}<input id="code" class="code" inputmode="numeric" maxlength="4" placeholder="Kod" aria-label="Oda kodu"><button class="primary">Katıl</button></form>`
     : isBot() ? '<form><button class="primary full">Maçı başlat</button></form>'
-    : `<form>${nameField}<button class="primary">Arkadaşını çağır</button></form>`);
+    : `<form>${nameField}<button class="primary${nameField ? '' : ' full'}">Arkadaşını çağır</button></form>`);
 
   if ($('.stage').dataset.mode !== mode.id) {
     $('.stage').dataset.mode = mode.id;
@@ -146,9 +147,9 @@ function onClick(e) {
 function onSubmit(e) {
   e.preventDefault();
   const bot = !invited && isBot();
-  const name = $('#name')?.value.trim() || (bot && (tools.store.get('name') || 'Oyuncu'));
+  const name = $('#name')?.value.trim() || tools.user?.name || (bot && (tools.store.get('name') || 'Oyuncu'));
   if (!name) { toast('Adını yaz.'); return $('#name').focus(); }
-  if (!bot) tools.store.set('name', name);
+  if (!bot && $('#name')) tools.store.set('name', name);
   if (!$('#code')) return tools.create({ name, bot, mode: pick.mode, level: pick.level });
   const code = $('#code').value.trim();
   if (!/^\d{4}$/.test(code)) { toast('4 haneli oda kodunu yaz.'); return $('#code').focus(); }

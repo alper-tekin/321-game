@@ -4,9 +4,11 @@ import { modeOf } from './modes.js';
 import { clue, renderChain, renderGrid, renderWordle, resultBody, resultText } from './play.js';
 import { dropInvite, renderStart } from './start.js';
 import { renderLineup } from './lineup.js';
+import { accountRoute, loadMe, me as account, onSessionChange, renderAccount, updateAccountButton } from './account.js';
 
 const connEl = document.getElementById('conn');
 const exitBtn = document.getElementById('exit-btn');
+const accountBtn = document.getElementById('account-btn');
 
 let ws = null;
 let state = null;       // sunucudan gelen oda durumu
@@ -44,6 +46,12 @@ function connect() {
   };
 }
 
+// Giriş ya da çıkıştan sonra sunucu oyuncuyu yeni oturumla tanısın diye bağlantı yenilenir
+function reconnect() {
+  if (ws) { ws.onclose = null; ws.close(); }
+  connect();
+}
+
 function send(msg) {
   if (ws?.readyState === 1) ws.send(JSON.stringify(msg));
   else toast('Bağlantı bekleniyor…');
@@ -67,6 +75,8 @@ function onMessage(msg) {
       clockOffset = msg.state.now - Date.now();
       const prev = state;
       state = msg.state;
+      const mine = state.outcome?.[state.you];
+      if (mine?.rating && account.user) account.user.ratings = { ...account.user.ratings, all: mine.rating }; // sağ üstteki puan güncel kalsın
       if (pending && state.phase === 'lobby') {
         const { bot, mode, level } = pending;
         // Önce oyun seçilir (sunucu bitiş puanını oyununkine çeker), sonra maç başlar. Arada oda ekranı görünmez.
@@ -90,21 +100,25 @@ const serverNow = () => Date.now() + clockOffset;
 const me = () => state.players.find((p) => p.id === state.you);
 const rival = () => state.players.find((p) => p.id !== state.you);
 
+// Hesaplı oyuncunun bu oyundaki Elo'su adının yanında
+const elo = (p) => (p?.elo ? ` <small class="elo-tag">${p.elo}</small>` : '');
+
 function scoreboard() {
   const a = me(), b = rival();
   return `
     <div class="scoreboard">
       <div class="sb-player">
-        <span class="sb-name me">${esc(a.name)} (sen)</span>
+        <span class="sb-name me">${esc(a.name)} (sen)${elo(a)}</span>
         <span class="sb-score">${a.score}</span>
       </div>
       <div class="sb-mid">Tur ${state.round}<br>${state.target} puana</div>
       <div class="sb-player right">
-        <span class="sb-name rival">${esc(b?.name ?? '—')}</span>
+        <span class="sb-name rival">${esc(b?.name ?? '—')}${elo(b)}</span>
         <span class="sb-score">${b?.score ?? 0}</span>
-        ${b && !b.online ? '<span class="offline">bağlantı yok</span>' : ''}
+        ${b && !b.online ? `<span class="offline">bağlantı yok${b.graceUntil ? ` · <b data-until="${b.graceUntil}"></b>` : ''}</span>` : ''}
       </div>
-    </div>`;
+    </div>
+    ${b?.graceUntil ? '<p class="grace-note" role="status">Rakibinin bağlantısı koptu. Süre bitmeden dönmezse maçı kazanırsın.</p>' : ''}`;
 }
 
 const timerBar = () => `<div class="clock"><div class="timer" id="timer"><i></i></div><b id="secs"></b></div>`;
@@ -112,13 +126,20 @@ const timerBar = () => `<div class="clock"><div class="timer" id="timer"><i></i>
 // ---------- Ekranlar ----------
 
 function render(prev) {
-  const key = state ? `${state.phase}:${state.round}` : 'home';
+  const route = state ? null : account.accounts && accountRoute(); // odadayken hesap ekranları açılmaz
+  const key = state ? `${state.phase}:${state.round}` : route ? `hesap:${location.hash}` : 'home';
   const same = key === screenKey;
   screenKey = key;
   app.classList.toggle('still', same); // aynı ekran yenilenirken giriş animasyonları tekrarlanmasın
   // XOX ya da bilmece dakikalarca sürebilir; tur ortasında da çıkılabilsin (diğer ekranların kendi bağlantısı var)
   exitBtn.hidden = !state || ['result', 'over'].includes(state.phase);
+  updateAccountButton(!!state || !!route);
 
+  if (route) {
+    const hash = location.hash;
+    if (!same) renderAccount(route, () => !state && location.hash === hash);
+    return;
+  }
   if (!state || state.phase === 'lobby') {
     renderStart(state, tools);
     if (!state) loadRecentMatches();
@@ -317,9 +338,17 @@ function renderResult() {
   const iWon = r.winner === state.you;
   const winnerName = r.winner ? state.players.find((p) => p.id === r.winner)?.name : null;
 
-  const own = resultText(state);
+  // Hükmen biten maç: kaçan ya da süresinde dönmeyen kaybeder; turun ayrıntısı gösterilmez
+  const forfeit = r.reason === 'forfeit' ? r.forfeit : null;
+  const own = forfeit ? null : resultText(state);
   let cls = 'none', title, sub = '';
-  if (own) {
+  if (forfeit) {
+    const lost = forfeit.by === state.you;
+    cls = lost ? 'lose' : 'win';
+    title = lost ? 'Maçı kaybettin' : '🏆 Maçı kazandın!';
+    sub = lost ? 'Bağlantın koptu, süresinde dönmedin.'
+      : forfeit.how === 'left' ? `${esc(forfeit.name)} maçtan çıktı, maç senin.` : `${esc(forfeit.name)} bağlantısı kopup süresinde dönmedi, maç senin.`;
+  } else if (own) {
     cls = !r.winner ? 'none' : iWon ? 'win' : 'lose';
     ({ title, sub } = own);
   } else if (r.reason === 'sameClub') {
@@ -339,19 +368,20 @@ function renderResult() {
     const said = r.guess?.name ?? r.guess?.text;
     sub = r.reason === 'accepted' ? `“${esc(r.guess.text)}” rakip tarafından kabul edildi.` : `Cevap: <b>${esc(said)}</b>`;
   }
-  if (over) {
+  if (over && !forfeit) {
     const champ = a.score > (b?.score ?? 0);
     cls = champ ? 'win' : 'lose';
-    title = champ ? '🏆 Maçı kazandın!' : `🏆 ${esc(b.name)} kazandı`;
+    title = champ ? '🏆 Maçı kazandın!' : `🏆 ${esc(b?.name ?? 'Rakibin')} kazandı`;
     sub = `Son tur · ${sub}`;
   }
 
   const hitName = r.guess?.name;
   app.innerHTML = `
     ${scoreboard()}
-    ${a.club || a.country ? versus() : ''}
+    ${!forfeit && b && (a.club || a.country) ? versus() : ''}
     <div class="banner ${cls}"><h2>${title}</h2><p>${sub}</p></div>
-    ${resultBody(state) ?? ''}
+    ${over ? outcomeCard(a, b) : ''}
+    ${forfeit ? '' : resultBody(state) ?? ''}
     ${r.total ? `
       <div class="card stack">
         <h3>Doğru cevaplar <span class="muted small">(${r.total} oyuncu${r.total > r.answers.length ? `, en bilinen ${r.answers.length}` : ''})</span></h3>
@@ -360,7 +390,8 @@ function renderResult() {
     <div class="grow"></div>
     ${over
       ? (state.host === state.you
-          ? '<button class="primary full" id="again">Rövanş</button><button class="full" id="change-mode">Başka oyun seç</button>'
+          ? (b ? '<button class="primary full" id="again">Rövanş</button><button class="full" id="change-mode">Başka oyun seç</button>'
+            : '<button class="primary full" id="change-mode">Yeni rakip bekle</button>') // rakip odadan çıktı
           : '<p class="center muted">Kurucu rövanşı başlatabilir.</p>')
       : `<button class="primary full" id="next" ${a.ready ? 'disabled' : ''}>${a.ready ? 'Rakip bekleniyor…' : 'Sonraki tur'}</button>`}
     <button class="link" id="leave">Odadan çık</button>`;
@@ -369,6 +400,27 @@ function renderResult() {
   $('#again')?.addEventListener('click', () => send({ t: 'start' }));
   $('#change-mode')?.addEventListener('click', () => send({ t: 'lobby' }));
   $('#leave').addEventListener('click', leave);
+}
+
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '±0');
+
+// Maç sonunda hesaplı oyuncu için Elo değişimi ve yeni rozetler (kayıt birkaç yüz milisaniye sürebilir)
+function outcomeCard(a, b) {
+  const o = state.outcome;
+  if (!a.account) return '';
+  if (!o) return '';
+  if (o.pending) return '<p class="center muted small">Elo hesaplanıyor…</p>';
+  if (o.error) return '<p class="center muted small">Maç kaydedilemedi, Elo değişmedi.</p>';
+  const mine = o[state.you];
+  if (!mine) return '';
+  const elo = mine.rated
+    ? `<p>Genel Elo <b>${mine.rating - mine.delta} → ${mine.rating}</b> <span class="${mine.delta >= 0 ? 'up' : 'down'}">${signed(mine.delta)}</span></p>
+       <p class="muted small">${modeOf(state.mode).name}: ${mine.modeRating} (${signed(mine.modeDelta)})${mine.delta && Math.abs(mine.delta) < 8 ? ' · aynı rakiple art arda oynadıkça değişim azalır' : ''}</p>`
+    : `<p class="muted small">${b?.bot ? 'Bilgisayara karşı maçlar Elo’yu etkilemez.' : 'Rakibinin hesabı olmadığı için Elo değişmedi.'} Maç profiline yazıldı.</p>`;
+  const badges = mine.badges?.length
+    ? `<div class="chips">${mine.badges.map((x) => `<span class="chip new-badge" title="${esc(x.desc)}">Yeni rozet: ${esc(x.name)}</span>`).join('')}</div>`
+    : '';
+  return `<div class="card stack center outcome">${elo}${badges}</div>`;
 }
 
 // Oda açma ve katılma isteği bağlantı gelene kadar bekler
@@ -383,12 +435,14 @@ const tools = {
   send,
   create({ name, bot, mode, level }) { pending = { bot, mode, level }; enter({ t: 'create', name, bot }); },
   join(name, code) { pending = null; enter({ t: 'join', code, name }); },
+  get user() { return account.user; },
 };
 
 function leave() {
   if (!state) return render();
   const alone = state?.phase === 'lobby' && state.players.every((p) => p.bot || p.id === state.you);
-  if (!alone && !confirm('Odadan çıkmak istediğine emin misin?')) return;
+  const live = !['lobby', 'over'].includes(state.phase) && rival() && !rival().bot; // insana karşı süren maç
+  if (!alone && !confirm(live ? 'Maç sürerken çıkarsan maçı kaybetmiş sayılırsın. Çıkmak istiyor musun?' : 'Odadan çıkmak istediğine emin misin?')) return;
   send({ t: 'leave' });
 }
 
@@ -424,13 +478,29 @@ function tick() {
       if (btn.textContent !== label) { btn.textContent = label; btn.disabled = wait > 0; }
     }
   }
+  // Bağlantısı kopan rakibin dönme süresi
+  for (const el of document.querySelectorAll('[data-until]')) {
+    const text = `${Math.max(0, Math.ceil((Number(el.dataset.until) - serverNow()) / 1000))} sn`;
+    if (el.textContent !== text) el.textContent = text;
+  }
   requestAnimationFrame(tick);
 }
 
 // ---------- Başlat ----------
 
 exitBtn.addEventListener('click', leave);
+accountBtn.addEventListener('click', () => {
+  location.hash = account.user ? `oyuncu/${encodeURIComponent(account.user.name)}` : 'hesap';
+});
+window.addEventListener('hashchange', () => { if (!state) render(); });
+onSessionChange(() => { screenKey = null; reconnect(); render(); });
 render();
+// Hesap düğmesi ve ad kutusu oturuma göre; oyun sürüyorsa ekran yeniden çizilmez (yazılan cevap silinmesin)
+loadMe().then(() => {
+  if (state) return updateAccountButton(true);
+  screenKey = null;
+  render();
+});
 loadClubs().catch(() => toast('Takım listesi yüklenemedi.'));
 loadCountries().catch(() => toast('Ülke listesi yüklenemedi.'));
 loadPlayers().catch(() => {}); // öneri listesi yüklenmezse sessizce devam et
