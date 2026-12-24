@@ -69,7 +69,7 @@ const wordle = (kind) => ({
         length: play.word.length,
         tries: MAX_TRIES,
         mine: rows(me.id),
-        theirs: rows(room.opponent(me)?.id ?? me.id),
+        theirs: rows(room.opponent(me).id),
         hints: play.clues.slice(0, done ? play.clues.length : play.hints),
       },
     };

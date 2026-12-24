@@ -1,7 +1,7 @@
 // Giriş ekranındaki örnek: seçilen oyunun bir turu kendi kendine oynar. Kutuya dokunan ziyaretçi turu devralır.
 // Bütün örnekler aynı dili konuşur: bir boşluk (?) vardır, cevap oraya oturur.
 
-import { $, esc, logoImg } from './ui.js';
+import { $, esc, logoImg, shakeForm } from './ui.js';
 import { clubs, searchClubNames, searchPlayers } from './search.js';
 import { closeEnough, normalize } from './normalize.js';
 import { cleanWord } from './words.js';
@@ -131,10 +131,7 @@ export function bindSample(bind) {
       if (hit) { show(hit); note.innerHTML = '<b class="my-turn">Doğru!</b>'; return; }
       note.innerHTML = `${esc(text)} olmadı. <button type="button" class="link" id="reveal">Cevabı göster</button>`;
       $('#reveal').addEventListener('click', () => { input.value = ''; note.textContent = ''; show(answerOf(now)); });
-      const form = $('#guess-form');
-      form.classList.remove('shake');
-      void form.offsetWidth;
-      form.classList.add('shake');
+      shakeForm();
       return false;
     },
   });

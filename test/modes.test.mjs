@@ -291,6 +291,47 @@ test('ilk 11: süre bitince eşitlik, yeni kadro, daha çok doğruyla galibiyet'
   assert.equal(lastState(a).result.winner, b.player.id);
 });
 
+test('ilk 11: not yalnız yazana gider; istemci yeni yanlışı sırasından ayırır', (t) => {
+  const { game, room, a, b, tick } = setup(t, 'lineup');
+  tick(3_000);
+  assert.equal(lastState(a).lineup.note, null);
+  const say = (text) => { tick(700); game.handle(a, { t: 'guess', text }); return lastState(a).lineup.note; };
+  assert.deepEqual(say('Xqzwk Jjqx'), { text: 'Xqzwk Jjqx bu ilk 11’de yok.', ok: false, n: 1 });
+  assert.deepEqual(say('Xqzwk Jjqx'), { text: 'Xqzwk Jjqx bu ilk 11’de yok.', ok: false, n: 2 });
+  const p = room.play.team.players[0];
+  assert.deepEqual(say(p.name), { text: `${p.no} numara ${p.name}`, ok: true, n: 3 });
+  assert.equal(lastState(b).lineup.note, null);
+});
+
+// Sonuç ekranı kalan oyuncuya çıkanın adını, skorunu ve bulduklarını göstermeye devam etmeli
+for (const mode of Object.keys(MODES)) {
+  test(`${mode}: maç bittikten sonra çıkan rakip sonuç ekranında kalır, lobide yeri boşalır`, (t) => {
+    const errors = mock.method(console, 'error', () => {});
+    t.after(() => errors.mock.restore());
+    const { game, a, b, room, tick } = setup(t, mode);
+    tick(3_000);
+    if (room.phase === 'pick') tick(24_000);
+    while (room.phase !== 'over') room.endRound(room.players[0], 'correct');
+    const before = lastState(b);
+    game.handle(a, { t: 'leave' });
+    const after = lastState(b);
+    assert.deepEqual(after.players.map((p) => [p.name, p.score, p.left]), [['Alper', room.target, true], ['Bora', 0, false]]);
+    assert.deepEqual([after.lineup, after.wordle], [before.lineup, before.wordle], 'rakibin buldukları kaybolmamalı');
+    assert.equal(after.host, b.player.id, 'kalan oyuncu kurucu olur');
+    game.handle(b, { t: 'start' });
+    assert.equal(b.sent.at(-1).msg, 'Rakip bekleniyor.');
+    game.handle(b, { t: 'lobby' });
+    assert.deepEqual(lastState(b).players.map((p) => p.name), ['Bora']);
+    const c = conn();
+    game.handle(c, { t: 'join', code: room.code, name: 'Can' });
+    assert.equal(lastState(b).players.length, 2);
+    game.handle(b, { t: 'leave' });
+    game.handle(c, { t: 'leave' });
+    assert.equal(game.rooms.size, 0);
+    assert.equal(errors.mock.callCount(), 0, String(errors.mock.calls[0]?.arguments[0]?.stack));
+  });
+}
+
 // Bilgisayar her modda maçı sonuna kadar götürebilmeli: insan hiç oynamasa da takılan, çöken bir tur olmamalı
 for (const mode of Object.keys(MODES)) {
   test(`bilgisayara karşı ${mode}: maç takılmadan biter`, (t) => {

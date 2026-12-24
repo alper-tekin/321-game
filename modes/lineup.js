@@ -48,12 +48,14 @@ function guess(room, player, msg) {
   const { team, found, notes } = room.play;
   const i = findPlayer(team, text);
   const mine = found.get(player);
-  if (i === -2) notes.set(player, `${text}: birden çok futbolcuya uyuyor, adını da yaz.`);
-  else if (i < 0) notes.set(player, `${text} bu ilk 11’de yok.`);
-  else if (mine.has(i)) notes.set(player, `${team.players[i].name} zaten sahada.`);
+  // n: istemci yeni notu eskisinden ayırsın (yanlış cevapta kutu sallanır)
+  const say = (line, ok = false) => notes.set(player, { text: line, ok, n: (notes.get(player)?.n ?? 0) + 1 });
+  if (i === -2) say(`${text}: birden çok futbolcuya uyuyor, adını da yaz.`);
+  else if (i < 0) say(`${text} bu ilk 11’de yok.`);
+  else if (mine.has(i)) say(`${team.players[i].name} zaten sahada.`);
   else {
     mine.add(i);
-    notes.set(player, `✓ ${team.players[i].no} numara ${team.players[i].name}`);
+    say(`${team.players[i].no} numara ${team.players[i].name}`, true);
     if (mine.size === team.players.length) {
       room.feat(player, 'lineup11');
       return finish(room);
@@ -78,12 +80,12 @@ function view(room, me) {
   if (room.phase === 'countdown') return {};
   const { team, found, notes } = room.play;
   const done = room.phase === 'result' || room.phase === 'over';
-  const mine = found.get(me), other = found.get(room.opponent(me)) ?? new Set();
+  const mine = found.get(me), other = found.get(room.opponent(me));
   const players = team.players.map(({ no, pos, name, short }, i) => (done || mine.has(i) ? { no, pos, name, short } : { no, pos }));
   const { team: name, opponent, game, date, score, kit } = team;
   return {
     lineup: { team: name, opponent, game, date, score, kit, players, mine: [...mine], count: other.size,
-      theirs: done ? [...other] : undefined, note: notes.get(me) },
+      theirs: done ? [...other] : undefined, note: notes.get(me) ?? null },
   };
 }
 

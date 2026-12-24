@@ -1,19 +1,13 @@
 // Yeni modların ekranları: Kariyer ve Ortak takım ipuçları, Zincir, XOX, Wordle tarzı bilmece.
 // Ekran tur başında bir kez kurulur, sonraki durumlarda yalnızca değişen parçalar yenilenir (yazılan metin silinmez).
 
-import { $, answerForm, app, bindAnswerForm, esc, logoImg, toast } from './ui.js';
+import { $, answerForm, app, bindAnswerForm, esc, fill, logoImg, toast } from './ui.js';
 import { searchPlayers, searchWords } from './search.js';
 import { finalPitch } from './lineup.js';
 import { normalize } from './normalize.js';
 
 const rivalOf = (state) => state.players.find((p) => p.id !== state.you);
 const whoClass = (state, id) => (id === state.you ? 'me' : 'rival');
-
-// İçerik değişmediyse DOM'a dokunmaz; animasyonlar boş yere yeniden başlamaz
-function fill(sel, html) {
-  const el = $(sel);
-  if (el && el.lastHtml !== html) { el.lastHtml = html; el.innerHTML = html; }
-}
 
 function turnLine(state, turn, mine) {
   return turn === state.you
@@ -244,7 +238,10 @@ export function resultText(state) {
   const name = esc(state.players.find((p) => p.id === r.winner)?.name ?? '');
   const line = (mineText, theirs) => (won ? mineText : theirs);
   switch (mode) {
-    case 'lineup': return { title: r.winner ? line('Turu aldın! +1', 'Rakip turu aldı') : 'Berabere', sub: 'Bulunan isimler · ' + state.lineup.mine.length + ' – ' + state.lineup.count };
+    case 'lineup': return {
+      title: r.winner ? line('Turu aldın! +1', `${name} turu aldı`) : 'Berabere',
+      sub: `<b class="me-name">Mavileri</b> yalnız sen, <b class="rival-name">turuncuları</b> yalnız ${esc(rivalOf(state).name)}, <b class="both-name">yeşilleri</b> ikiniz buldunuz.`,
+    };
     case 'career': return r.reason === 'timeout' ? { title: 'Süre doldu', sub: `Aranan oyuncu: <b>${esc(r.reveal.name)}</b>` } : null;
     case 'chain':
       return r.reason === 'chainLimit'

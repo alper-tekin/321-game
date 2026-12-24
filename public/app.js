@@ -1,4 +1,4 @@
-import { $, answerForm, app, bindAnswerForm, esc, hasMouse, logoImg, toast } from './ui.js';
+import { $, answerForm, app, bindAnswerForm, esc, fill, hasMouse, logoImg, shakeForm, toast } from './ui.js';
 import { clubs, countries, loadClubs, loadCountries, loadPlayers, searchClubNames, searchClubs, searchCountries, searchPlayers } from './search.js';
 import { modeOf } from './modes.js';
 import { clue, renderChain, renderGrid, renderWordle, resultBody, resultText } from './play.js';
@@ -103,19 +103,27 @@ const rival = () => state.players.find((p) => p.id !== state.you);
 // Hesaplı oyuncunun bu oyundaki Elo'su adının yanında
 const elo = (p) => (p?.elo ? ` <small class="elo-tag">${p.elo}</small>` : '');
 
-function scoreboard() {
+// Tur sürerken ekranın kalanı yeniden çizilmez; bu bölümü render her durumda tazeler (skor, kopan rakibin dönme süresi)
+const scoreboard = () => `<div id="score">${scoreHtml()}</div>`;
+
+function scoreHtml() {
   const a = me(), b = rival();
+  // İlk 11'de büyük rakamlar bulunan isim sayısıdır; maç skoru birden çok turluk maçta ortada yazar
+  const squad = state.mode === 'lineup' && state.result?.reason !== 'forfeit';
+  const [mine, theirs] = squad ? [state.lineup?.mine.length ?? 0, state.lineup?.count ?? 0] : [a.score, b?.score ?? 0];
+  const mid = !squad ? `Tur ${state.round}<br>${state.target} puana`
+    : state.target === 1 ? '11 forma' : `Maç ${a.score}–${b?.score ?? 0}<br>${state.target} puana`;
   return `
     <div class="scoreboard">
       <div class="sb-player">
         <span class="sb-name me">${esc(a.name)} (sen)${elo(a)}</span>
-        <span class="sb-score">${a.score}</span>
+        <span class="sb-score">${mine}</span>
       </div>
-      <div class="sb-mid">Tur ${state.round}<br>${state.target} puana</div>
+      <div class="sb-mid">${mid}</div>
       <div class="sb-player right">
         <span class="sb-name rival">${esc(b?.name ?? '—')}${elo(b)}</span>
-        <span class="sb-score">${b?.score ?? 0}</span>
-        ${b && !b.online ? `<span class="offline">bağlantı yok${b.graceUntil ? ` · <b data-until="${b.graceUntil}"></b>` : ''}</span>` : ''}
+        <span class="sb-score">${theirs}</span>
+        ${b?.left ? '<span class="offline">odadan çıktı</span>' : b && !b.online ? `<span class="offline">bağlantı yok${b.graceUntil ? ` · <b data-until="${b.graceUntil}"></b>` : ''}</span>` : ''}
       </div>
     </div>
     ${b?.graceUntil ? '<p class="grace-note" role="status">Rakibinin bağlantısı koptu. Süre bitmeden dönmezse maçı kazanırsın.</p>' : ''}`;
@@ -147,6 +155,7 @@ function render(prev) {
   }
   const screens = { lineup: turnScreen(renderLineup), pick: renderPick, countdown: renderCountdown, guess: renderGuess, chain: turnScreen(renderChain), grid: turnScreen(renderGrid), wordle: turnScreen(renderWordle), result: renderResult, over: renderResult };
   screens[state.phase](same, prev);
+  fill('#score', scoreHtml());
 }
 
 // play.js'teki ekranlar ortak başlığı ve göndericiyi buradan alır
@@ -310,10 +319,7 @@ function renderGuess(same, prev) {
   const prevCount = prev?.phase === 'guess' ? prev.guesses.length : 0;
   const latest = state.guesses[state.guesses.length - 1];
   if (latest && state.guesses.length > prevCount && latest.by === state.you && !latest.ok) {
-    const form = $('#guess-form');
-    form.classList.remove('shake');
-    void form.offsetWidth;
-    form.classList.add('shake');
+    shakeForm();
   }
 
   $('#feed').innerHTML = state.guesses.map((g) => {
@@ -372,7 +378,7 @@ function renderResult() {
     const champ = a.score > (b?.score ?? 0);
     cls = champ ? 'win' : 'lose';
     title = champ ? '🏆 Maçı kazandın!' : `🏆 ${esc(b?.name ?? 'Rakibin')} kazandı`;
-    sub = `Son tur · ${sub}`;
+    if (state.mode !== 'lineup') sub = `Son tur · ${sub}`; // İlk 11'de bu satır sahadaki renkleri anlatır
   }
 
   const hitName = r.guess?.name;
@@ -390,7 +396,7 @@ function renderResult() {
     <div class="grow"></div>
     ${over
       ? (state.host === state.you
-          ? (b ? '<button class="primary full" id="again">Rövanş</button><button class="full" id="change-mode">Başka oyun seç</button>'
+          ? (b && !b.left ? '<button class="primary full" id="again">Rövanş</button><button class="full" id="change-mode">Başka oyun seç</button>'
             : '<button class="primary full" id="change-mode">Yeni rakip bekle</button>') // rakip odadan çıktı
           : '<p class="center muted">Kurucu rövanşı başlatabilir.</p>')
       : `<button class="primary full" id="next" ${a.ready ? 'disabled' : ''}>${a.ready ? 'Rakip bekleniyor…' : 'Sonraki tur'}</button>`}

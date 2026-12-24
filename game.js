@@ -75,7 +75,7 @@ export class GameServer {
     const room = this.rooms.get(String(code || '').trim());
     if (!name) return send(conn, { t: 'error', msg: 'Bir isim yaz.' });
     if (!room) return send(conn, { t: 'error', msg: 'Bu kodla bir oda yok.' });
-    if (room.players.length >= MAX_PLAYERS) return send(conn, { t: 'error', msg: 'Oda dolu.' });
+    if (room.present.length >= MAX_PLAYERS) return send(conn, { t: 'error', msg: 'Oda dolu.' });
     if (room.phase !== 'lobby') return send(conn, { t: 'error', msg: 'Oyun başlamış.' });
     if (conn.user && room.players.some((p) => p.user?.id === conn.user.id)) return send(conn, { t: 'error', msg: 'Bu hesap zaten bu odada.' });
     this.attach(conn, room, room.addPlayer(name, false, conn.user));
@@ -83,7 +83,7 @@ export class GameServer {
 
   rejoin(conn, { code, token }) {
     const room = this.rooms.get(String(code || ''));
-    const player = room?.players.find((p) => p.token === token);
+    const player = room?.present.find((p) => p.token === token);
     if (!player) return send(conn, { t: 'rejoinFailed' });
     if (player.conn && player.conn !== conn) player.conn.close?.();
     this.attach(conn, room, player);
@@ -104,7 +104,7 @@ export class GameServer {
     room.leave(player);
     conn.room = conn.player = null;
     send(conn, { t: 'left' });
-    if (room.players.every((p) => p.bot)) this.deleteRoom(room);
+    if (room.present.every((p) => p.bot)) this.deleteRoom(room);
   }
 
   disconnected(conn) {
@@ -197,11 +197,21 @@ class Room {
     return player;
   }
 
+  // Odadaki oyuncular. Biten maçtan çıkan oyuncu, sonuç ekranı bozulmasın diye kalan kişi lobiye dönene kadar players'ta durur.
+  get present() {
+    return this.players.filter((p) => !p.left);
+  }
+
+  get host() {
+    return this.present[0];
+  }
+
   removePlayer(player) {
     this.reconnected(player);
-    this.players = this.players.filter((p) => p !== player);
-    // Biten maçın sonucu ekranda kalır; yarıda kalan maç lobiye döner
-    if (this.phase !== 'lobby' && this.phase !== 'over') this.toLobby();
+    player.left = true;
+    player.conn = null;
+    if (this.phase === 'lobby') this.players = this.present;
+    else if (this.phase !== 'over') this.toLobby(); // yarıda kalan maç
     this.broadcast();
   }
 
@@ -210,6 +220,7 @@ class Room {
     this.live = false;
     this.phase = 'lobby';
     this.deadline = this.duration = null;
+    this.players = this.present;
     this.players.forEach((p) => { p.score = 0; p.ready = false; });
     this.match = {};
     this.forfeited = null;
@@ -339,14 +350,14 @@ class Room {
 
   // Kurucu lobideyken ayarı değiştirince herkese anında yansır (2. oyuncu da ayarları görür).
   setSettings(player, msg) {
-    if (player !== this.players[0]) return this.error(player, 'Ayarları yalnızca kurucu değiştirebilir.');
+    if (player !== this.host) return this.error(player, 'Ayarları yalnızca kurucu değiştirebilir.');
     if (this.phase !== 'lobby') return;
     if (this.applySettings(msg)) this.broadcast();
   }
 
   start(player, msg) {
     if (this.phase !== 'lobby' && this.phase !== 'over') return;
-    if (this.players.length < 2) return this.error(player, 'Rakip bekleniyor.');
+    if (this.present.length < 2) return this.error(player, 'Rakip bekleniyor.');
     this.applySettings(msg);
     this.players.forEach((p) => { p.score = 0; });
     this.match = {}; // yeni maç: kilitler sıfırlanır
@@ -361,7 +372,7 @@ class Room {
 
   // Maç bitince kurucu odayı bozmadan lobiye dönüp başka mod seçebilir
   backToLobby(player) {
-    if (player !== this.players[0] || this.phase !== 'over') return;
+    if (player !== this.host || this.phase !== 'over') return;
     this.toLobby();
     this.broadcast();
   }
@@ -474,7 +485,7 @@ class Room {
       duration: this.duration,
       now: Date.now(),
       you: me.id,
-      host: this.players[0]?.id,
+      host: this.host?.id,
       lockUntil: me.lockUntil,
       players: this.players.map((p) => ({
         id: p.id,
@@ -482,6 +493,7 @@ class Room {
         bot: p.bot,
         score: p.score,
         online: p.bot || !!p.conn,
+        left: !!p.left, // maç bittikten sonra odadan çıktı
         ready: p.ready,
         account: !!p.user,
         elo: p.user ? p.user.ratings?.[this.mode] ?? START_RATING : null,

@@ -8,7 +8,23 @@ export const hasMouse = matchMedia('(pointer: fine)').matches;
 
 export const $ = (sel) => app.querySelector(sel);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const logoImg = (logo, cls) => logo ? `<img class="${cls}" src="${esc(logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+export const logoImg = (logo, cls) => logo ? `<img class="${cls}" src="${esc(logo)}" alt="" loading="lazy" decoding="async">` : '';
+// Yüklenemeyen arma kaldırılır. Satır içi onerror güvenlik politikasına takılır; tek dinleyici hepsine yeter.
+document.addEventListener('error', (e) => { if (e.target instanceof HTMLImageElement) e.target.remove(); }, true);
+
+// Değişmeyen parça yeniden çizilmez: odak ve animasyon korunur
+export function fill(sel, html) {
+  const el = $(sel);
+  if (el && el.lastHtml !== html) { el.lastHtml = html; el.innerHTML = html; }
+}
+
+// Yanlış cevapta tahmin kutusu sallanır
+export function shakeForm() {
+  const form = $('#guess-form');
+  form.classList.remove('shake');
+  void form.offsetWidth;
+  form.classList.add('shake');
+}
 
 export function toast(msg) {
   toastEl.textContent = msg;

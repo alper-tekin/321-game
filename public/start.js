@@ -1,6 +1,6 @@
 // Giriş ve oda tek ekrandır: 3 oyununu seç, 2 rakibini seç, 1 başla. Yanda seçilen oyunun bir turu oynar.
 
-import { $, answerForm, app, bindAnswerForm, esc, logoImg, toast } from './ui.js';
+import { $, answerForm, app, bindAnswerForm, esc, fill, toast } from './ui.js';
 import { LEVELS, MODES, modeOf } from './modes.js';
 import { bindSample, playSample } from './stage.js';
 
@@ -13,11 +13,6 @@ const isBot = () => (room ? room.players.some((p) => p.bot) : pick.rival === 'bo
 const isHost = () => !room || room.host === room.you;
 const other = () => room?.players.find((p) => p.id !== room.you);
 const current = () => (room ? room.mode : pick.mode);
-
-function fill(sel, html) { // değişmeyen parça yeniden çizilmez: odak ve animasyon korunur
-  const el = $(sel);
-  if (el.lastHtml !== html) { el.lastHtml = html; el.innerHTML = html; }
-}
 
 export function renderStart(state, given) {
   tools = given;
