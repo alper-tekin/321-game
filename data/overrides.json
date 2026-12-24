@@ -1,6 +1,7 @@
 {
   "_comment": "Kaynaklardaki yanlışlar için elle düzeltmeler. add: eksik kulübü ekler, remove: yanlış kulübü siler. Anahtar: oyuncu Wikidata ID, değer: kulüp Wikidata ID listesi. _names yalnızca okunurluk içindir. Uygulamak için npm run build-data çalıştır.",
   "_names": {
+    "Q2548141": "Edu Coimbra",
     "Q6509762": "Leandro Trossard",
     "Q484772": "Anderson Luís de Abreu Oliveira",
     "Q214898": "Álvaro Pereira",
@@ -121,6 +122,7 @@
     "Q44420": ["Q1543"]
   },
   "remove": {
+    "Q2548141": ["Q628763", "Q176371", "Q6601875", "Q19628"],
     "Q44420": ["Q1422"],
     "Q157126": ["Q8723"],
     "Q222924": ["Q7156"],
