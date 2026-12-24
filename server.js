@@ -104,4 +104,7 @@ setInterval(() => {
   }
 }, 20_000).unref();
 
-server.listen(PORT, () => console.log(`3-2-1 oyunu çalışıyor: http://localhost:${PORT}`));
+server.listen(PORT, () => {
+  console.log(`3-2-1 oyunu çalışıyor: http://localhost:${PORT}`);
+  game.puzzles.warm(); // sayfa, soru havuzlarının hazırlanmasını beklemesin
+});

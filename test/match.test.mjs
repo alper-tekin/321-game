@@ -1,6 +1,7 @@
 // Gerçek veriyle cevap kontrolü testleri: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadData } from '../data.js';
@@ -94,6 +95,28 @@ test('Beşiktaş + Leicester (Ndidi, Wikipedia kadrosu)', () => {
   assert.ok(accepts('Beşiktaş', 'Leicester City FC', 'Wilfred Ndidi'));
 });
 
+test('iki harfli isim tam yazılınca kabul edilir (Jô)', () => {
+  assert.ok(accepts('Galatasaray', 'Manchester City FC', 'Jô'));
+  assert.ok(!accepts('Galatasaray', 'Manchester City FC', 'jx'));
+});
+
+// Transfermarkt eşlemesi isimle yapılırken "Sporting" (Lizbon) Sporting Gijón'a yazılıyor, adaşların
+// kulüpleri birbirine karışıyordu. Artık Wikidata'daki Transfermarkt kimlikleri kullanılıyor.
+test('Sporting CP kayıtları Sporting Gijón\'a karışmaz (Cristiano Ronaldo)', () => {
+  assert.ok(accepts('Real Madrid CF', 'Sporting CP', 'Cristiano Ronaldo'));
+  assert.ok(!accepts('Real Madrid CF', 'Sporting Gijón', 'Cristiano Ronaldo'));
+});
+
+test('adaş oyuncuların kulüpleri birleşmez (iki Aaron Ramsey)', () => {
+  assert.ok(accepts('Arsenal FC', 'Juventus FC', 'Aaron Ramsey'));
+  assert.ok(accepts('Burnley FC', 'Norwich City FC', 'Aaron Ramsey'));
+  assert.ok(!accepts('Arsenal FC', 'Burnley FC', 'Aaron Ramsey'));
+});
+
+test('yalnızca Transfermarkt\'ta olan oyuncular yeniden derlemede kaybolmaz', () => {
+  assert.ok(data.players.some((p) => p.id.startsWith('tm-')));
+});
+
 // ---------- Ülke modu: takım + ülke kesişimi ----------
 
 function country(id) {
@@ -116,6 +139,12 @@ test('ülke modu: takım + uyruk kesişimi doğru çalışır', () => {
   assert.ok(!acceptsCountry('Galatasaray', 'Q55', 'Hakan Şükür'), 'Hakan Şükür Hollandalı değil');
   assert.ok(!acceptsCountry('Galatasaray', 'Q43', 'Sneijder'), 'Sneijder Türk değil');
   assert.ok(!acceptsCountry('Galatasaray', 'Q43', 'Quaresma'), 'Quaresma Galatasarayda oynamadı');
+});
+
+test('ülke modu: kariyerini tek kulüpte geçirenler de cevaptır (Totti, Pelé, Maldini)', () => {
+  assert.ok(acceptsCountry('AS Roma', 'Q38', 'Totti'));
+  assert.ok(acceptsCountry('Santos FC', 'Q155', 'Pelé'));
+  assert.ok(acceptsCountry('A.C. Milan', 'Q38', 'Maldini'));
 });
 
 test('ülke modu: ülkeler oyuncu sayısına göre sıralı ve takma adlı', () => {
@@ -145,4 +174,42 @@ test('ülke modu: spor ulusalitesi yasal vatandaşlığa tercih edilir (Kaká, M
     data.players.filter((p) => p.countries.length).length > data.players.length * 0.8,
     'oyuncuların çoğu bir ülkeye bağlı olmalı',
   );
+});
+
+// ---------- Kulüp adları (Ortak takım modu) ----------
+
+test('kulüpler günlük adlarıyla kabul edilir', () => {
+  const says = (text, name) => { const i = data.clubs.findIndex((c) => c.name === name); assert.ok(i >= 0, name); return data.matchClub(text, [i]) === i; };
+  for (const [text, name] of [['roma', 'AS Roma'], ['Lazio', 'SS Lazio'], ['schalke', 'FC Schalke 04'], ['bremen', 'SV Werder Bremen'],
+    ['Fener', 'Fenerbahçe'], ['GS', 'Galatasaray'], ['trabzon', 'Trabzonspor'], ['beşiktaş', 'Beşiktaş'], ['man city', 'Manchester City FC']]) {
+    assert.ok(says(text, name), `${text} -> ${name}`);
+  }
+  assert.ok(!says('manchester', 'Manchester City FC'), 'iki kulübün paylaştığı kelime en ünlüsünü gösterir');
+  assert.ok(!says('madrid', 'Atlético Madrid'));
+  assert.ok(!says('inter', 'A.C. Milan'));
+});
+
+test('aynı adlı kulüpler birbirinden ayrılır', () => {
+  const names = data.clubs.map((c) => c.name);
+  assert.equal(new Set(names).size, names.length, 'iki kulüp aynı adla görünmemeli');
+  assert.equal(data.clubs.find((c) => c.name === 'Liverpool FC').country, 'Birleşik Krallık');
+  assert.ok(names.includes('Liverpool FC (Uruguay)'));
+});
+
+// ---------- Elle düzeltmeler ----------
+
+test('elle düzeltmeler (overrides.json) veriye işlenmiş', () => {
+  const { add, remove } = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'overrides.json'), 'utf8'));
+  const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'football.json'), 'utf8'));
+  const clubsOf = new Map(raw.players.map((p) => [p.id, new Set(p.clubs.map((i) => raw.clubs[i].id))]));
+  for (const [p, ids] of Object.entries(add)) for (const c of ids) assert.ok(clubsOf.get(p)?.has(c), `${p} oyuncusuna ${c} eklenmeli: npm run build-data`);
+  for (const [p, ids] of Object.entries(remove)) for (const c of ids) assert.ok(!clubsOf.get(p)?.has(c), `${p} oyuncusundan ${c} silinmeli: npm run build-data`);
+});
+
+test('kulüp kayıtları: bilinen kariyerler doğru', () => {
+  assert.ok(accepts('AFC Ajax', 'Juventus FC', 'van der Sar'));
+  assert.ok(accepts('Sakaryaspor', 'Galatasaray', 'Hakan Şükür'));
+  assert.ok(accepts('Olympique de Marseille', 'Manchester United FC', 'Cantona'));
+  assert.ok(!accepts('Juventus FC', 'A.S. Varese 1910', 'Trapattoni'), 'Trapattoni Juventus forması giymedi, orada teknik direktördü');
+  assert.ok(!accepts('AFC Ajax', 'FC Barcelona', 'Romário'));
 });

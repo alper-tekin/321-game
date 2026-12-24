@@ -1,17 +1,15 @@
-import { normalize } from './normalize.js';
+import { $, answerForm, app, bindAnswerForm, esc, hasMouse, logoImg, toast } from './ui.js';
+import { clubs, countries, loadClubs, loadCountries, loadPlayers, searchClubNames, searchClubs, searchCountries, searchPlayers } from './search.js';
+import { LEVELS, MODES, modeOf } from './modes.js';
+import { clue, renderChain, renderGrid, renderWordle, resultBody, resultText } from './play.js';
 
-const app = document.getElementById('app');
-const toastEl = document.getElementById('toast');
 const connEl = document.getElementById('conn');
+const exitBtn = document.getElementById('exit-btn');
 
 let ws = null;
 let state = null;       // sunucudan gelen oda durumu
 let clockOffset = 0;    // sunucu saati - yerel saat
 let screenKey = null;   // ekran değişmediyse input'ları silmemek için
-let clubs = [];         // [{i, name, country, keys}]
-let countries = [];     // ülke modu: [{id, name, key}] (oyuncu sayısına göre popülerlik sırasıyla)
-let playerNames = [];   // isim önerileri: popülerlik sırasıyla tüm oyuncu isimleri
-let playerKeys = null;  // playerNames'in normalize edilmiş hâli (ilk kullanımda hesaplanır)
 const seenGuesses = new Set(); // sadece yeni tahminler animasyonla gelsin
 
 // İsim kalıcı (localStorage); oda bilgisi sekmeye özel (sessionStorage), böylece aynı tarayıcıda iki sekme iki ayrı oyuncu olabilir
@@ -21,17 +19,6 @@ const storage = (area) => ({
 });
 const store = storage('localStorage');
 const session = storage('sessionStorage');
-
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const logoImg = (logo, cls) => logo ? `<img class="${cls}" src="${esc(logo)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
-const $ = (sel) => app.querySelector(sel);
-
-function toast(msg) {
-  toastEl.textContent = msg;
-  toastEl.classList.add('show');
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => toastEl.classList.remove('show'), 2600);
-}
 
 // ---------- Bağlantı ----------
 
@@ -108,41 +95,23 @@ function scoreboard() {
 
 const timerBar = () => `<div class="timer" id="timer"><i></i></div>`;
 
-async function loadCountries() {
-  const res = await fetch('/api/countries', { cache: 'no-cache' });
-  const raw = await res.json();
-  countries = raw.map(([id, name, aliases]) => ({
-    id, name,
-    keys: [...new Set([name, ...aliases].map(normalize))],
-  }));
-}
-
-// Ülke araması: 3 = baştan eşleşme, 1 = içerme. Liste popülerlik sırasıyla geldiği
-// için aynı puanda sıra korunur. Takma adlar (ABD, SSCB, İngiltere…) da aranır.
-function searchCountries(q) {
-  const n = normalize(q);
-  if (!n) return countries.slice(0, 8);
-  const scored = [];
-  for (const c of countries) {
-    let s = 0;
-    if (c.keys.some((k) => k.startsWith(n))) s = 3;
-    else if (n.length >= 3 && c.keys.some((k) => k.includes(n))) s = 1;
-    if (s) scored.push([s, c]);
-  }
-  return scored.sort((a, b) => b[0] - a[0]).slice(0, 8).map((x) => x[1]);
-}
-
 // ---------- Ekranlar ----------
 
 function render(prev) {
   const key = state ? `${state.phase}:${state.round}` : 'home';
   const same = key === screenKey;
   screenKey = key;
+  app.classList.toggle('still', same); // aynı ekran yenilenirken giriş animasyonları tekrarlanmasın
+  // XOX ya da bilmece dakikalarca sürebilir; tur ortasında da çıkılabilsin (diğer ekranların kendi bağlantısı var)
+  exitBtn.hidden = !state || ['lobby', 'result', 'over'].includes(state.phase);
 
   if (!state) return same ? null : renderHome();
-  const screens = { lobby: renderLobby, pick: renderPick, countdown: renderCountdown, guess: renderGuess, result: renderResult, over: renderResult };
+  const screens = { lobby: renderLobby, pick: renderPick, countdown: renderCountdown, guess: renderGuess, chain: turnScreen(renderChain), grid: turnScreen(renderGrid), wordle: turnScreen(renderWordle), result: renderResult, over: renderResult };
   screens[state.phase](same, prev);
 }
+
+// play.js'teki ekranlar ortak başlığı ve göndericiyi buradan alır
+const turnScreen = (draw) => (same) => draw(state, same, { head: scoreboard() + timerBar(), send });
 
 function timeAgo(ts) {
   const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -164,7 +133,7 @@ async function loadRecentMatches() {
       return `
         <div class="match-row">
           <span class="mp ${a.score > b.score ? 'win' : ''}">${esc(a.name)}</span>
-          <span class="mid"><span class="ms">${a.score} – ${b.score}</span><time>${timeAgo(m.at)}</time></span>
+          <span class="mid"><span class="ms">${a.score} – ${b.score}</span><time>${esc(modeOf(m.mode).name)} · ${timeAgo(m.at)}</time></span>
           <span class="mp r ${b.score > a.score ? 'win' : ''}">${esc(b.name)}</span>
         </div>`;
     }).join('');
@@ -176,14 +145,13 @@ function renderHome() {
   const invited = params.get('oda') || '';
   app.innerHTML = `
     <div class="logo">3<span>·</span>2<span>·</span>1</div>
-    <p class="tagline">Geri sayımdan sonra ikiniz de bir takım söylüyorsunuz.<br>
-      <b>İki takımda da oynamış</b> bir futbolcuyu ilk yazan puanı alır.</p>
+    <p class="tagline">Arkadaşınla ya da bilgisayara karşı<br>futbol bilgi düellosu: <b>${MODES.length} farklı oyun</b>.</p>
     <div class="card stack">
       <div>
         <label for="name">Adın</label>
         <input id="name" maxlength="16" autocomplete="nickname" placeholder="Adın" value="${esc(store.get('name') || '')}">
       </div>
-      ${invited ? '' : '<button class="primary full" id="create">Oda kur</button><div class="divider">ya da odaya katıl</div>'}
+      ${invited ? '' : '<button class="primary full" id="create">Arkadaşınla oyna</button><button class="full" id="create-bot">Bilgisayara karşı oyna</button><div class="divider">ya da odaya katıl</div>'}
       <div class="row">
         <input id="code" class="code" inputmode="numeric" maxlength="4" placeholder="Kod" value="${esc(invited)}">
         <button class="${invited ? 'primary' : ''}" id="join">Katıl</button>
@@ -201,6 +169,7 @@ function renderHome() {
     return v;
   };
   $('#create')?.addEventListener('click', () => { const n = name(); if (n) send({ t: 'create', name: n }); });
+  $('#create-bot')?.addEventListener('click', () => { const n = name(); if (n) send({ t: 'create', name: n, bot: true }); });
   $('#join').addEventListener('click', () => {
     const n = name();
     const code = $('#code').value.trim();
@@ -212,61 +181,70 @@ function renderHome() {
   loadRecentMatches();
 }
 
+// Tek seçimlik düğme sırası (bitiş puanı, zorluk)
+const segment = (id, label, options, value) => `
+  <div role="group" aria-label="${label}">
+    <p class="field-label">${label}</p>
+    <div class="segment">${options.map(([v, text]) => `<button type="button" id="${id}-${v}" data-${id}="${v}" aria-pressed="${v === value}">${text}</button>`).join('')}</div>
+  </div>`;
+
 function renderLobby() {
   const isHost = state.host === state.you;
   const full = state.players.length >= 2;
+  const bot = state.players.some((p) => p.bot);
+  const mode = modeOf(state.mode);
   const link = `${location.origin}/?oda=${state.code}`;
+  const focused = document.activeElement?.id; // ekran yeniden kurulunca klavye odağı kaybolmasın
   app.innerHTML = `
-    <div class="card stack center">
-      <p class="muted">Oda kodu</p>
-      <div class="room-code">${state.code}</div>
-      <button class="full" id="share">Davet linkini paylaş</button>
-    </div>
-    <div class="card stack">
-      <h3>Oyuncular</h3>
-      <div class="player-list">
-        ${state.players.map((p) => `
-          <div class="player-chip"><span class="dot ${p.online ? '' : 'off'}"></span>
-            ${esc(p.name)}${p.id === state.you ? ' <span class="muted">(sen)</span>' : ''}${p.id === state.host ? ' <span class="muted small">· kurucu</span>' : ''}
-          </div>`).join('')}
-        ${full ? '' : '<div class="player-chip waiting"><span class="spinner"></span> Rakip bekleniyor…</div>'}
+    ${bot ? '<h2 class="phase-title center">Bilgisayara karşı</h2>' : `
+      <div class="card stack center">
+        <p class="muted">Oda kodu</p>
+        <div class="room-code">${state.code}</div>
+        <button class="full" id="share">Davet linkini paylaş</button>
       </div>
-    </div>
+      <div class="card stack">
+        <h3>Oyuncular</h3>
+        <div class="player-list">
+          ${state.players.map((p) => `
+            <div class="player-chip"><span class="dot ${p.online ? '' : 'off'}"></span>
+              ${esc(p.name)}${p.id === state.you ? ' <span class="muted">(sen)</span>' : ''}${p.id === state.host ? ' <span class="muted small">· kurucu</span>' : ''}
+            </div>`).join('')}
+          ${full ? '' : '<div class="player-chip waiting"><span class="spinner"></span> Rakip bekleniyor…</div>'}
+        </div>
+      </div>`}
     ${isHost ? `
       <div class="card stack">
-        <div>
-          <label for="mode">Mod</label>
-          <select id="mode">
-            <option value="classic" ${state.mode === 'country' ? '' : 'selected'}>Klasik — takım + takım</option>
-            <option value="country" ${state.mode === 'country' ? 'selected' : ''}>Ülke — takım + ülke</option>
-          </select>
+        <h3>Oyun seç</h3>
+        <div class="mode-list" role="group" aria-label="Oyun">
+          ${MODES.map((m) => `<button type="button" class="mode-card" id="mode-${m.id}" data-mode="${m.id}" aria-pressed="${m.id === mode.id}">${m.icon}<span><b>${m.name}</b><small>${m.tag}</small></span></button>`).join('')}
         </div>
-        <div>
-          <label for="target">Kaç puanda biter?</label>
-          <select id="target">${[3, 5, 7, 10].map((n) => `<option ${n === state.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
-        </div>
-        <button class="primary full" id="start" ${full ? '' : 'disabled'}>Başla</button>
-      </div>` : full ? `
+        <p class="mode-how">${mode.how}</p>
+        ${bot ? segment('level', 'Zorluk', LEVELS, state.level) : ''}
+        ${segment('target', 'Kaç puanda biter?', state.targets.map((n) => [n, n]), state.target)}
+        <button class="primary full" id="start" ${full ? '' : 'disabled'}>${full ? 'Başla' : 'Rakip bekleniyor'}</button>
+      </div>` : `
       <div class="card stack">
         <h3>Maç ayarları</h3>
-        <div class="setting-row"><span class="muted">Mod</span><b>${state.mode === 'country' ? 'Ülke — takım + ülke' : 'Klasik — takım + takım'}</b></div>
+        <div class="setting-row"><span class="muted">Oyun</span><b>${mode.name}</b></div>
         <div class="setting-row"><span class="muted">Bitiş puanı</span><b>${state.target} puan</b></div>
-        <p class="muted small">Ayarları kurucu değiştirebilir.</p>
+        <p class="mode-how">${mode.how}</p>
       </div>
-      <p class="center muted">Kurucunun oyunu başlatması bekleniyor…</p>` : ''}
+      <p class="center muted">Kurucunun oyunu başlatması bekleniyor…</p>`}
     <div class="grow"></div>
-    <button class="link" id="leave">Odadan çık</button>`;
+    <button class="link" id="leave">${bot ? 'Girişe dön' : 'Odadan çık'}</button>`;
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 
-  $('#share').addEventListener('click', async () => {
+  $('#share')?.addEventListener('click', async () => {
     try {
       if (navigator.share) await navigator.share({ title: '3-2-1 Futbol', text: `Oda kodu: ${state.code}`, url: link });
       else { await navigator.clipboard.writeText(link); toast('Link kopyalandı'); }
     } catch {}
   });
-  $('#start')?.addEventListener('click', () => send({ t: 'start', target: Number($('#target').value), mode: $('#mode').value }));
+  $('#start')?.addEventListener('click', () => send({ t: 'start' }));
   // Kurucu ayarı değiştirir değiştirmez 2. oyuncunun ekranına yansır
-  $('#mode')?.addEventListener('change', () => send({ t: 'settings', mode: $('#mode').value, target: Number($('#target').value) }));
-  $('#target')?.addEventListener('change', () => send({ t: 'settings', mode: $('#mode').value, target: Number($('#target').value) }));
+  app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', mode: b.dataset.mode })));
+  app.querySelectorAll('[data-level]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', level: b.dataset.level })));
+  app.querySelectorAll('[data-target]').forEach((b) => b.addEventListener('click', () => send({ t: 'settings', target: Number(b.dataset.target) })));
   $('#leave').addEventListener('click', leave);
 }
 
@@ -344,45 +322,8 @@ function renderPick(same) {
   input.focus();
 }
 
-function searchClubs(q) {
-  const n = normalize(q);
-  if (!n) return clubs.slice(0, 8);
-  const scored = [];
-  for (const c of clubs) {
-    let s = 0;
-    for (const k of c.keys) {
-      if (k.startsWith(n)) s = Math.max(s, 3);
-      else if (k.includes(' ' + n)) s = Math.max(s, 2);
-      else if (n.length >= 3 && k.includes(n)) s = Math.max(s, 1);
-    }
-    if (s) scored.push([s, c]);
-    if (scored.length > 400) break;
-  }
-  return scored.sort((a, b) => b[0] - a[0]).slice(0, 8).map((x) => x[1]); // aynı puanda popülerlik sırası korunur
-}
-
-// İsim önerisi araması: tüm oyuncu havuzunda (popülerlik sırası korunur).
-// 3 = baştan eşleşme, 2 = kelime başlangıcı ("guler" -> "Arda Güler"), 1 = içerme.
-function searchPlayers(q) {
-  if (!playerNames.length) return [];
-  if (!playerKeys) playerKeys = playerNames.map(normalize); // ilk kullanımda bir kere
-  const n = normalize(q);
-  if (n.length < 2) return [];
-  const hits = [];
-  for (let i = 0; i < playerKeys.length; i++) {
-    const k = playerKeys[i];
-    let s = 0;
-    if (k.startsWith(n)) s = 3;
-    else if (k.includes(' ' + n)) s = 2;
-    else if (n.length >= 4 && k.includes(n)) s = 1;
-    if (s) hits.push([s, i]);
-  }
-  hits.sort((a, b) => b[0] - a[0] || a[1] - b[1]); // aynı puanda popülerlik sırası
-  return hits.slice(0, 8).map((x) => playerNames[x[1]]);
-}
-
 function renderCountdown(same) {
-  if (!same) app.innerHTML = `${scoreboard()}<div class="countdown"><div class="count-num" id="count"></div></div>`;
+  if (!same) app.innerHTML = `${scoreboard()}<div class="countdown"><div class="count-num" id="count"></div></div><p class="center muted">${modeOf(state.mode).name}</p>`;
 }
 
 function versus() {
@@ -399,86 +340,41 @@ function versus() {
     </div>`;
 }
 
+const ASK = {
+  classic: 'İkisinde de oynayan kim?',
+  country: 'Bu ülkeden kim oynadı?',
+  career: 'Bu futbolcu kim?',
+  common: 'İkisinin de oynadığı takım…',
+};
+
+let shownClue = null; // soru değişmediyse yeniden çizilmez
+
 function renderGuess(same, prev) {
+  const duel = state.mode === 'classic' || state.mode === 'country';
+  const question = duel ? versus() : clue(state);
   if (!same) {
     app.innerHTML = `
       ${scoreboard()}
-      ${versus()}
+      <div class="stack" id="clue"></div>
       ${timerBar()}
-      <div class="guess-area">
-        <form class="guess-form" id="guess-form" autocomplete="off">
-          <input id="guess" placeholder="${state.mode === 'country' ? 'Bu takımda oynamış, bu ülkeden bir oyuncu…' : 'İki takımda da oynamış oyuncu…'}" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="send">
-          <button class="primary">Gönder</button>
-        </form>
-        <div class="suggest" id="suggest" hidden></div>
-      </div>
+      ${answerForm(ASK[state.mode])}
       <div class="feed" id="feed"></div>`;
-
-    // İsim önerileri (otomatik tamamlama). Liste tüm oyuncu havuzundan aranır,
-    // geçerli cevapları ele vermez.
-    const input = $('#guess');
-    const sug = $('#suggest');
-    let sugList = [], sugIdx = -1, sugTimer = null;
-
-    const hideSuggest = () => {
-      clearTimeout(sugTimer);
-      sug.hidden = true;
-      sugIdx = -1;
-      sugList = [];
-      sug.innerHTML = '';
-    };
-    const markSuggest = () => {
-      [...sug.children].forEach((el, i) => el.classList.toggle('active', i === sugIdx));
-      sug.children[sugIdx]?.scrollIntoView({ block: 'nearest' });
-    };
-    const updateSuggest = () => {
-      clearTimeout(sugTimer);
-      sugTimer = setTimeout(() => {
-        sugList = searchPlayers(input.value);
-        sugIdx = -1;
-        if (!sugList.length) { sug.hidden = true; return; }
-        sug.innerHTML = sugList.map((nm, i) => `<button type="button" data-i="${i}">${esc(nm)}</button>`).join('');
-        sug.hidden = false;
-      }, 70);
-    };
-    const pickSuggestion = (name) => {
-      input.value = name;
-      hideSuggest();
-      $('#guess-form').requestSubmit();
-    };
-
-    input.addEventListener('input', updateSuggest);
-    input.addEventListener('keydown', (e) => {
-      if (sug.hidden || !sugList.length) return;
-      if (e.key === 'ArrowDown') { e.preventDefault(); sugIdx = (sugIdx + 1) % sugList.length; markSuggest(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); sugIdx = (sugIdx - 1 + sugList.length) % sugList.length; markSuggest(); }
-      else if (e.key === 'Enter' && sugIdx >= 0) { e.preventDefault(); pickSuggestion(sugList[sugIdx]); }
-      else if (e.key === 'Escape') hideSuggest();
-    });
-    // Öneriye tıklarken input odağı kaymasın (mobilde klavye kaplanmasın)
-    sug.addEventListener('mousedown', (e) => e.preventDefault());
-    sug.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-i]');
-      if (btn) pickSuggestion(sugList[Number(btn.dataset.i)]);
-    });
-    input.addEventListener('blur', () => setTimeout(hideSuggest, 150));
-
-    $('#guess-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (!text) return;
-      hideSuggest();
-      send({ t: 'guess', text });
-      input.value = '';
-      input.focus();
+    shownClue = null;
+    bindAnswerForm({
+      search: state.mode === 'common' ? searchClubNames : searchPlayers,
+      submit(text) {
+        if (serverNow() < state.lockUntil) return false; // yanlış cevap kilidi: yazılan silinmez
+        send({ t: 'guess', text });
+      },
     });
     $('#feed').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-accept]');
       if (btn) send({ t: 'accept', guessId: Number(btn.dataset.accept) });
     });
-    input.focus();
+    if (hasMouse || !state.career) $('#guess').focus();
     navigator.vibrate?.(80);
   }
+  if (question !== shownClue) { shownClue = question; $('#clue').innerHTML = question; }
 
   const prevCount = prev?.phase === 'guess' ? prev.guesses.length : 0;
   const latest = state.guesses[state.guesses.length - 1];
@@ -496,7 +392,7 @@ function renderGuess(same, prev) {
       <div class="feed-item ${mine ? 'mine' : 'theirs'}${seenGuesses.has(g.id) ? '' : ' new'}">
         <div class="top">
           <span><span class="who">${who}</span> · <span class="txt">${esc(g.text)}</span></span>
-          ${mine ? '' : `<button data-accept="${g.id}" title="Bu cevabı doğru say, puan rakibe gitsin">Doğru say</button>`}
+          ${mine || !duel || rival().bot ? '' : `<button data-accept="${g.id}" title="Bu cevabı doğru say, puan rakibe gitsin">Doğru say</button>`}
         </div>
         ${mine && g.note ? `<div class="note">${esc(g.note)}</div>` : ''}
       </div>`;
@@ -511,8 +407,12 @@ function renderResult() {
   const iWon = r.winner === state.you;
   const winnerName = r.winner ? state.players.find((p) => p.id === r.winner)?.name : null;
 
+  const own = resultText(state);
   let cls = 'none', title, sub = '';
-  if (r.reason === 'sameClub') {
+  if (own) {
+    cls = !r.winner ? 'none' : iWon ? 'win' : 'lose';
+    ({ title, sub } = own);
+  } else if (r.reason === 'sameClub') {
     title = 'Aynı takım!';
     sub = 'İkiniz de aynı takımı seçtiniz, tur iptal. Yeni turda farklı takımlar seçin.';
   } else if (r.reason === 'noCommon') {
@@ -526,21 +426,22 @@ function renderResult() {
   } else {
     cls = iWon ? 'win' : 'lose';
     title = iWon ? 'Sen buldun! +1' : `${esc(winnerName)} buldu`;
-    const said = r.guess?.player ? r.guess.player.name : r.guess?.text;
+    const said = r.guess?.name ?? r.guess?.text;
     sub = r.reason === 'accepted' ? `“${esc(r.guess.text)}” rakip tarafından kabul edildi.` : `Cevap: <b>${esc(said)}</b>`;
   }
   if (over) {
     const champ = a.score > (b?.score ?? 0);
     cls = champ ? 'win' : 'lose';
     title = champ ? '🏆 Maçı kazandın!' : `🏆 ${esc(b.name)} kazandı`;
-    sub = `Son tur: ${sub}`;
+    sub = `Son tur · ${sub}`;
   }
 
-  const hitName = r.guess?.player?.name;
+  const hitName = r.guess?.name;
   app.innerHTML = `
     ${scoreboard()}
     ${a.club || a.country ? versus() : ''}
     <div class="banner ${cls}"><h2>${title}</h2><p>${sub}</p></div>
+    ${resultBody(state) ?? ''}
     ${r.total ? `
       <div class="card stack">
         <h3>Doğru cevaplar <span class="muted small">(${r.total} oyuncu${r.total > r.answers.length ? `, en bilinen ${r.answers.length}` : ''})</span></h3>
@@ -549,13 +450,14 @@ function renderResult() {
     <div class="grow"></div>
     ${over
       ? (state.host === state.you
-          ? '<button class="primary full" id="again">Rövanş</button>'
+          ? '<button class="primary full" id="again">Rövanş</button><button class="full" id="change-mode">Başka oyun seç</button>'
           : '<p class="center muted">Kurucu rövanşı başlatabilir.</p>')
       : `<button class="primary full" id="next" ${a.ready ? 'disabled' : ''}>${a.ready ? 'Rakip bekleniyor…' : 'Sonraki tur'}</button>`}
     <button class="link" id="leave">Odadan çık</button>`;
 
   $('#next')?.addEventListener('click', () => send({ t: 'next' }));
-  $('#again')?.addEventListener('click', () => send({ t: 'start', target: state.target }));
+  $('#again')?.addEventListener('click', () => send({ t: 'start' }));
+  $('#change-mode')?.addEventListener('click', () => send({ t: 'lobby' }));
   $('#leave').addEventListener('click', leave);
 }
 
@@ -572,8 +474,7 @@ function tick() {
     const left = state.deadline - serverNow();
     const bar = document.querySelector('#timer');
     if (bar) {
-      const total = state.phase === 'pick' ? 20000 : 15000;
-      bar.firstElementChild.style.transform = `scaleX(${Math.max(0, Math.min(1, left / total))})`;
+      bar.firstElementChild.style.transform = `scaleX(${Math.max(0, Math.min(1, left / state.duration))})`;
       bar.classList.toggle('low', left < (state.phase === 'pick' ? 10000 : 5000));
     }
     const count = document.querySelector('#count');
@@ -588,26 +489,19 @@ function tick() {
         navigator.vibrate?.(30);
       }
     } else lastCount = null;
+    const btn = state.phase === 'guess' && document.querySelector('#guess-send');
+    if (btn) {
+      const wait = Math.ceil((state.lockUntil - serverNow()) / 1000);
+      const label = wait > 0 ? `${wait} sn` : 'Gönder';
+      if (btn.textContent !== label) { btn.textContent = label; btn.disabled = wait > 0; }
+    }
   }
   requestAnimationFrame(tick);
 }
 
 // ---------- Başlat ----------
 
-async function loadClubs() {
-  const res = await fetch('/api/clubs', { cache: 'no-cache' });
-  const raw = await res.json();
-  clubs = raw.map(([id, name, country, aliases, logo]) => ({
-    id, name, country, logo: logo || null,
-    keys: [...new Set([name, ...aliases].map(normalize))],
-  }));
-}
-
-async function loadPlayers() {
-  const res = await fetch('/api/players', { cache: 'no-cache' });
-  playerNames = await res.json();
-}
-
+exitBtn.addEventListener('click', leave);
 render();
 loadClubs().catch(() => toast('Takım listesi yüklenemedi.'));
 loadCountries().catch(() => toast('Ülke listesi yüklenemedi.'));

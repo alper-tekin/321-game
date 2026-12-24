@@ -5,7 +5,12 @@ import { normalize, closeEnough } from './public/normalize.js';
 
 export function loadData(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const clubs = raw.clubs;
+  // Aynı adı taşıyan iki kulüpten az bilineni ülkesiyle yazılır: "Liverpool FC (Uruguay)"
+  const taken = new Set();
+  const clubs = raw.clubs.map((c) => {
+    if (!taken.has(c.name)) { taken.add(c.name); return c; }
+    return { ...c, name: `${c.name} (${c.country})`, aliases: [c.name, ...c.aliases] };
+  });
   const countries = raw.countries ?? [];
   const players = raw.players.map((p) => ({ ...p, keys: playerKeys(p) }));
 
@@ -23,6 +28,12 @@ export function loadData(file) {
   players.forEach((p, i) => {
     for (const s of p.keys.surnames) if (!byName.has(s)) byName.set(s, i);
   });
+
+  // Tam adlar önceliklidir; kalan tek kelimeler onu taşıyan en ünlü kulübü gösterir ("bremen" -> Werder Bremen)
+  const clubByName = new Map();
+  const nameClub = (key, i) => { if (!clubByName.has(key)) clubByName.set(key, i); };
+  clubs.forEach((c, i) => clubKeys(c).forEach((k) => nameClub(k, i)));
+  clubs.forEach((c, i) => normalize(c.name).split(' ').filter((w) => w.length > 3).forEach((w) => nameClub(w, i)));
 
   return {
     builtAt: raw.builtAt,
@@ -43,18 +54,53 @@ export function loadData(file) {
 
     // Cevabı, geçerli cevaplar arasında arar. Bulursa oyuncu indeksini döner.
     match(text, candidates) {
+      return this.matchAll(text, candidates, 1)[0] ?? -1;
+    },
+
+    // Yazılana uyan adayların ilk `limit` tanesi (aynı soyadını taşıyanlar için)
+    matchAll(text, candidates, limit) {
       const input = normalize(text);
-      if (input.length < 3) return -1;
+      if (input.length < 2) return []; // iki harf ancak tam adsa tutar ("Jô"), bkz. keysMatch
       const tokens = input.split(' ');
+      const hits = [];
       for (const i of candidates) {
-        if (keysMatch(input, tokens, players[i].keys)) return i;
+        if (keysMatch(input, tokens, players[i].keys)) hits.push(i);
+        if (hits.length === limit) break;
       }
-      return -1;
+      return hits;
     },
 
     lookup(text) {
       const i = byName.get(normalize(text));
       return i === undefined ? -1 : i;
+    },
+
+    // Kulüpte oynamış oyuncular, popülerlik sırasıyla
+    playersOf(club) {
+      return clubPlayers[club];
+    },
+
+    // Yazılan kulüp adını verilen kulüpler arasında arar. Bulursa kulüp indeksini döner.
+    matchClub(text, candidates) {
+      const input = normalize(text);
+      if (input.length < 2) return -1; // iki harf ancak tam kısaltmaysa tutar ("GS")
+      const named = clubByName.get(input);
+      if (candidates.includes(named)) return named;
+      return candidates.find((c) => clubKeys(clubs[c]).some((k) => closeEnough(input, k))) ?? -1;
+    },
+
+    lookupClub(text) {
+      return clubByName.get(normalize(text)) ?? -1;
+    },
+
+    // İstemciye gönderilen kulüp bilgisi
+    clubCard(i) {
+      const { name, country, logo } = clubs[i];
+      return { name, country, logo: logo ?? null };
+    },
+
+    countriesOf(player) {
+      return (players[player].countries ?? []).map((id) => countryIndex.get(id)?.name).filter(Boolean).join(' / ') || null;
     },
 
     clubIndexOf(id) {
@@ -69,6 +115,19 @@ export function loadData(file) {
       return countryIndex.get(id)?.name;
     },
   };
+}
+
+// Kulübün günlük dildeki adı: ekler ve sayılar düşer ("AS Roma" -> roma, "FC Schalke 04" -> schalke),
+// Türk takımlarında "-spor" da düşebilir ("Trabzonspor" -> trabzon)
+const CLUB_TAGS = new Set(['acf', 'afc', 'bsc', 'cfc', 'ogc', 'osc', 'rcd', 'ssc', 'tsg', 'vfb', 'vfl', 'calcio']);
+function shortNames(name) {
+  const core = name.split(' ').filter((t) => t.length > 2 && !CLUB_TAGS.has(t) && !/^\d+$/.test(t)).join(' ');
+  return [core, core.replace(/(?<=\S{4})spor$/, '')];
+}
+
+function clubKeys(c) {
+  const names = [c.name, ...c.aliases].map(normalize);
+  return [...new Set([...names, ...names.flatMap(shortNames)])].filter(Boolean);
 }
 
 function playerKeys(p) {

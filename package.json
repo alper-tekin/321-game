@@ -1,7 +1,7 @@
 {
   "name": "321-game",
   "version": "1.0.0",
-  "description": "3-2-1 futbol oyunu: iki takımda da oynamış oyuncuyu ilk bulan kazanır",
+  "description": "3-2-1 futbol: arkadaşınla ya da bilgisayara karşı futbol bilgi düellosu",
   "type": "module",
   "main": "server.js",
   "scripts": {

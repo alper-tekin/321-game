@@ -32,6 +32,7 @@ const data = {
   clubCountryPlayers: (club, country) => (club === 0 && country === 'tr' ? [0] : []),
   commonPlayers: () => [],
   clubName: (i) => data.clubs[i]?.name,
+  clubCard: (i) => ({ name: data.clubs[i].name, country: data.clubs[i].country, logo: data.clubs[i].logo ?? null }),
   lookup: (text) => (text === 'Test Oyuncu' ? 0 : -1),
   match: (text, answers) => {
     const k = data.lookup(text);

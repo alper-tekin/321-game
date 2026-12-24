@@ -1,18 +1,20 @@
-// Oda ve tur mantığı. Sunucu tek doğruluk kaynağıdır; istemcilere her değişiklikte oda durumu gönderilir.
+// Oda, sıra, süre ve skor. Oyunun kuralları modes/ altındaki modlardadır.
+// Sunucu tek doğruluk kaynağıdır; istemcilere her değişiklikte oda durumu gönderilir.
 
 import crypto from 'node:crypto';
+import { MODES } from './modes/index.js';
+import { createBrain, DEFAULT_LEVEL, LEVELS } from './bot.js';
+import { createPuzzles } from './puzzles.js';
 
-const PICK_MS = 20_000;
 const COUNTDOWN_MS = 3_000;
-const GUESS_MS = 15_000;
 const GUESS_COOLDOWN_MS = 600;
 const ROOM_IDLE_MS = 15 * 60_000;
 const MAX_PLAYERS = 2;
-const SHOWN_ANSWERS = 20;
 
 export class GameServer {
   constructor(data) {
     this.data = data;
+    this.puzzles = createPuzzles(data);
     this.rooms = new Map();
     this.recentMatches = []; // giriş ekranındaki "Son maçlar" listesi (yalnızca biten maçlar)
     setInterval(() => this.cleanup(), 60_000).unref();
@@ -37,12 +39,10 @@ export class GameServer {
       switch (msg.t) {
         case 'start': return room.start(player, msg);
         case 'settings': return room.setSettings(player, msg);
-        case 'pick': return room.pick(player, msg.club);
-        case 'pickCountry': return room.pickCountry(player, msg.country);
-        case 'guess': return room.guess(player, msg.text);
-        case 'accept': return room.accept(player, msg.guessId);
         case 'next': return room.ready(player);
+        case 'lobby': return room.backToLobby(player);
         case 'leave': return this.leave(conn);
+        default: return room.act(player, msg);
       }
     } catch (err) {
       console.error(err);
@@ -50,15 +50,18 @@ export class GameServer {
     }
   }
 
-  create(conn, { name }) {
+  // bot: true ise ikinci oyuncu bilgisayardır
+  create(conn, { name, bot }) {
     name = cleanName(name);
     if (!name) return send(conn, { t: 'error', msg: 'Bir isim yaz.' });
     let code;
     do code = String(Math.floor(1000 + Math.random() * 9000));
     while (this.rooms.has(code));
-    const room = new Room(code, this.data, (m) => this.recordMatch(m));
+    const room = new Room(code, this.data, this.puzzles, (m) => this.recordMatch(m));
     this.rooms.set(code, room);
-    this.attach(conn, room, room.addPlayer(name));
+    const player = room.addPlayer(name);
+    if (bot === true) room.addPlayer('Bilgisayar', true);
+    this.attach(conn, room, player);
   }
 
   join(conn, { code, name }) {
@@ -93,7 +96,7 @@ export class GameServer {
     room.removePlayer(player);
     conn.room = conn.player = null;
     send(conn, { t: 'left' });
-    if (room.players.length === 0) this.deleteRoom(room);
+    if (room.players.every((p) => p.bot)) this.deleteRoom(room);
   }
 
   disconnected(conn) {
@@ -122,42 +125,51 @@ export class GameServer {
 }
 
 class Room {
-  constructor(code, data, onMatchEnd = null) {
+  constructor(code, data, puzzles, onMatchEnd = null) {
     this.code = code;
     this.data = data;
+    this.puzzles = puzzles;
     this.onMatchEnd = onMatchEnd;
     this.players = [];
-    this.mode = 'classic'; // classic (takım + takım) | country (takım + ülke)
-    this.used = new Set(); // bu maçta seçilmiş kulüpler (indeks); iki oyuncu için ortak kilit
-    this.usedCountries = new Set(); // bu maçta seçilmiş ülkeler (kimlik); ülke modu kilidi
-    this.phase = 'lobby'; // lobby | pick | countdown | guess | result | over
-    this.target = 5;
+    this.mode = 'classic'; // bkz. modes/index.js
+    this.level = DEFAULT_LEVEL; // bilgisayar rakibin zorluğu
+    this.phase = 'lobby'; // lobby | pick | countdown | guess | chain | grid | wordle | result | over
+    this.target = this.game.defaultTarget;
+    this.match = {}; // maç boyunca süren mod durumu (kullanılmış takımlar, sorulmuş sorular)
     this.round = 0;
     this.deadline = null;
+    this.duration = null;
     this.timer = null;
+    this.side = new Set(); // faz değişince iptal olan yan zamanlayıcılar (ipuçları, bilgisayarın hamleleri)
     this.lastActive = Date.now();
     this.nextId = 1;
     this.resetRound();
   }
 
+  get game() {
+    return MODES[this.mode];
+  }
+
   resetRound() {
-    this.picks = new Map(); // playerId -> kulüp indeksi
-    this.countryPicks = new Map(); // playerId -> ülke kimliği (ülke modu)
+    this.play = {}; // turun moda özel durumu
     this.answers = [];
     this.guesses = [];
     this.roundWinner = null;
     this.winningGuess = null;
     this.endReason = null;
+    this.players.forEach((p) => { p.lockUntil = 0; });
   }
 
-  addPlayer(name) {
+  addPlayer(name, bot = false) {
     const player = {
       id: this.nextId++,
       name,
+      bot,
       token: crypto.randomBytes(16).toString('hex'),
       score: 0,
       ready: false,
       lastGuessAt: 0,
+      lockUntil: 0,
       conn: null,
     };
     this.players.push(player);
@@ -170,8 +182,7 @@ class Room {
       this.clearTimer();
       this.phase = 'lobby';
       this.players.forEach((p) => { p.score = 0; p.ready = false; });
-      this.used.clear();
-      this.usedCountries.clear();
+      this.match = {};
       this.resetRound();
     }
     this.broadcast();
@@ -181,168 +192,86 @@ class Room {
     return this.players.find((p) => p !== player);
   }
 
-  // Kurucu lobideyken mod/bitiş puanını değiştirince herkese anında yansır (2. oyuncu da ayarları görür).
-  setSettings(player, { target, mode }) {
-    if (player !== this.players[0]) return send(player.conn, { t: 'error', msg: 'Ayarları yalnızca kurucu değiştirebilir.' });
+  error(player, msg) {
+    send(player.conn, { t: 'error', msg });
+  }
+
+  // Bu maçta daha önce sorulanlar; soru üretici tekrar etmemek için kullanır
+  seen(key) {
+    return (this.match[`seen:${key}`] ??= new Set());
+  }
+
+  // Geçerli ayarları uygular; bir şey değiştiyse true döner
+  applySettings({ target, mode, level }) {
+    const before = `${this.mode}|${this.target}|${this.level}`;
+    if (typeof mode === 'string' && Object.hasOwn(MODES, mode)) this.mode = mode;
+    if (typeof level === 'string' && Object.hasOwn(LEVELS, level)) this.level = level;
+    if (this.game.targets.includes(target)) this.target = target;
+    else if (!this.game.targets.includes(this.target)) this.target = this.game.defaultTarget; // yeni modda geçersiz kaldı
+    return before !== `${this.mode}|${this.target}|${this.level}`;
+  }
+
+  // Kurucu lobideyken ayarı değiştirince herkese anında yansır (2. oyuncu da ayarları görür).
+  setSettings(player, msg) {
+    if (player !== this.players[0]) return this.error(player, 'Ayarları yalnızca kurucu değiştirebilir.');
     if (this.phase !== 'lobby') return;
-    let changed = false;
-    if ([3, 5, 7, 10].includes(target) && target !== this.target) { this.target = target; changed = true; }
-    if ((mode === 'country' || mode === 'classic') && mode !== this.mode) { this.mode = mode; changed = true; }
-    if (changed) this.broadcast();
+    if (this.applySettings(msg)) this.broadcast();
   }
 
-  start(player, { target, mode }) {
+  start(player, msg) {
     if (this.phase !== 'lobby' && this.phase !== 'over') return;
-    if (this.players.length < 2) return send(player.conn, { t: 'error', msg: 'Rakip bekleniyor.' });
-    if ([3, 5, 7, 10].includes(target)) this.target = target;
-    if (mode === 'country' || mode === 'classic') this.mode = mode;
+    if (this.players.length < 2) return this.error(player, 'Rakip bekleniyor.');
+    this.applySettings(msg);
     this.players.forEach((p) => { p.score = 0; });
-    this.used.clear(); // yeni maç: kilitler sıfırlanır
-    this.usedCountries.clear();
+    this.match = {}; // yeni maç: kilitler sıfırlanır
     this.round = 0;
-    this.startPick();
+    this.startRound();
   }
 
-  // Ülke modunda roller turlar boyunca sırayla değişir: bir tur bir oyuncu takım seçer,
-  // sonraki tur öbürü. Klasik modda herkes takım seçer.
-  clubPicker() {
-    return this.mode === 'country' ? this.players[(this.round - 1 + this.players.length) % this.players.length] : null;
+  // Maç bitince kurucu odayı bozmadan lobiye dönüp başka mod seçebilir
+  backToLobby(player) {
+    if (player !== this.players[0] || this.phase !== 'over') return;
+    this.players.forEach((p) => { p.score = 0; p.ready = false; });
+    this.match = {};
+    this.resetRound();
+    this.setPhase('lobby', null);
   }
 
-  pickKind(player) {
-    if (this.mode !== 'country') return 'club';
-    return this.clubPicker() === player ? 'club' : 'country';
-  }
-
-  bothPicked() {
-    return this.players.every((p) => (this.pickKind(p) === 'club' ? this.picks.has(p.id) : this.countryPicks.has(p.id)));
-  }
-
-  startPick() {
+  startRound() {
     this.resetRound();
     this.round++;
     this.players.forEach((p) => { p.ready = false; });
-    this.setPhase('pick', PICK_MS, () => this.autoPick());
+    this.game.start(this);
   }
 
-  pick(player, clubId) {
-    if (this.phase !== 'pick') return;
-    if (this.pickKind(player) !== 'club') return send(player.conn, { t: 'error', msg: 'Bu turda sen ülke seçeceksin.' });
-    const club = this.data.clubIndexOf(clubId);
-    if (club < 0) return send(player.conn, { t: 'error', msg: 'Takım bulunamadı, sayfayı yenile.' });
-    if (this.used.has(club)) return send(player.conn, { t: 'error', msg: 'Bu takım bu maçta zaten seçildi.' });
-    this.picks.set(player.id, club);
-    if (this.bothPicked()) this.startCountdown();
-    else this.broadcast();
+  // Moda özel mesajlar (seçim, tahmin, hamle)
+  act(player, msg) {
+    if (Object.hasOwn(this.game.actions, msg.t)) this.game.actions[msg.t](this, player, msg);
   }
 
-  pickCountry(player, countryId) {
-    if (this.phase !== 'pick') return;
-    if (this.pickKind(player) !== 'country') return send(player.conn, { t: 'error', msg: 'Bu turda sen takım seçeceksin.' });
-    if (!this.data.countryName(countryId)) return send(player.conn, { t: 'error', msg: 'Ülke bulunamadı, sayfayı yenile.' });
-    if (this.usedCountries.has(countryId)) return send(player.conn, { t: 'error', msg: 'Bu ülke bu maçta zaten seçildi.' });
-    this.countryPicks.set(player.id, countryId);
-    if (this.bothPicked()) this.startCountdown();
-    else this.broadcast();
+  countdown(next) {
+    this.setPhase('countdown', COUNTDOWN_MS, next);
   }
 
-  // Süre biterse seçmeyen oyuncuya, bu maçta kullanılmamış popüler seçeneklerden rastgele biri verilir
-  autoPick() {
-    for (const p of this.players) {
-      if (this.pickKind(p) === 'club') {
-        if (this.picks.has(p.id)) continue;
-        const taken = new Set(this.picks.values()); // bu turda zaten seçilenler (aynı takım çakışmasın)
-        const popular = Math.min(80, this.data.clubs.length);
-        let pool = [];
-        for (let i = 0; i < popular; i++) if (!this.used.has(i) && !taken.has(i)) pool.push(i);
-        if (!pool.length) for (let i = popular; i < this.data.clubs.length; i++) if (!this.used.has(i) && !taken.has(i)) pool.push(i);
-        if (!pool.length) pool = [0]; // teorik: her şey kullanılmışsa
-        const idx = pool[Math.floor(Math.random() * pool.length)];
-        this.picks.set(p.id, idx);
-        taken.add(idx);
-      } else {
-        if (this.countryPicks.has(p.id)) continue;
-        const popular = this.data.countries.slice(0, 40); // oyuncu sayısına göre en popüler ülkeler
-        let pool = popular.filter((c) => !this.usedCountries.has(c.id));
-        if (!pool.length) pool = this.data.countries.filter((c) => !this.usedCountries.has(c.id));
-        if (!pool.length) pool = this.data.countries; // teorik: her şey kullanılmışsa
-        this.countryPicks.set(p.id, pool[Math.floor(Math.random() * pool.length)].id);
-      }
-    }
-    this.startCountdown();
-  }
-
-  startCountdown() {
-    if (this.mode === 'country') {
-      const clubPicker = this.clubPicker();
-      const countryPicker = this.opponent(clubPicker);
-      const club = this.picks.get(clubPicker.id);
-      const country = this.countryPicks.get(countryPicker.id);
-      // Seçimler açıklandı: bu maçta bir daha hiç kimse seçemesin (iptal edilen tur yakmaz)
-      this.used.add(club);
-      this.usedCountries.add(country);
-      this.answers = this.data.clubCountryPlayers(club, country);
-    } else {
-      const [a, b] = this.players.map((p) => this.picks.get(p.id));
-      // İki oyuncu aynı takımı seçtiyse tur anlamsız olur: iptal edip yeni turdan devam
-      if (a === b) return this.endRound(null, 'sameClub');
-      // Seçimler açıklandı: bu maçta bir daha hiç kimse seçemesin (iptal edilen tur yakmaz)
-      this.players.forEach((p) => this.used.add(this.picks.get(p.id)));
-      this.answers = this.data.commonPlayers(a, b);
-    }
-    this.setPhase('countdown', COUNTDOWN_MS, () => {
-      if (this.answers.length === 0) this.endRound(null, 'noCommon');
-      else this.setPhase('guess', GUESS_MS, () => this.endRound(null, 'timeout'));
-    });
-  }
-
-  guess(player, text) {
-    if (this.phase !== 'guess') return;
+  // Yazılan metni ayıklar; boşsa ya da çok sık geliyorsa null döner
+  readText(player, text) {
     text = String(text || '').trim().slice(0, 60);
-    if (!text) return;
     const now = Date.now();
-    if (now - player.lastGuessAt < GUESS_COOLDOWN_MS) return;
+    if (!text || now < player.lockUntil || now - player.lastGuessAt < GUESS_COOLDOWN_MS) return null;
     player.lastGuessAt = now;
-
-    const hit = this.data.match(text, this.answers);
-    const g = { id: this.nextId++, by: player.id, text, ok: hit >= 0, player: hit, note: null };
-    if (hit < 0) {
-      const known = this.data.lookup(text);
-      const p = known >= 0 ? this.data.players[known] : null;
-      if (this.mode === 'country') {
-        const clubPicker = this.clubPicker();
-        const club = this.picks.get(clubPicker.id);
-        const country = this.countryPicks.get(this.opponent(clubPicker).id);
-        const noClub = p && !p.clubs.includes(club);
-        const noCountry = p && !(p.countries ?? []).includes(country);
-        if (noClub && noCountry) g.note = `${p.name} ${this.data.clubName(club)} forması giymemiş ve ${this.data.countryName(country)} milli takımında da oynamamış.`;
-        else if (noClub) g.note = `${p.name} verilere göre ${this.data.clubName(club)} formasını giymemiş.`;
-        else if (noCountry) g.note = `${p.name} ${this.data.countryName(country)} milli takımında oynamadı.`;
-        else if (p && !p.countries?.length) g.note = `${p.name} için ülke bilgisi yok.`;
-        else g.note = 'Bu isim bu takım ve ülke kombinasyonuna uyan oyuncular arasında yok.';
-      } else {
-        const missing = p
-          ? [...new Set(this.players.map((pl) => this.picks.get(pl.id)).filter((c) => !p.clubs.includes(c)))]
-          : [];
-        if (missing.length) {
-          g.note = `${p.name} verilere göre ${missing.map((c) => this.data.clubName(c)).join(' ve ')} formasını giymemiş.`;
-        } else {
-          g.note = 'Bu isim bu iki takımın ortak oyuncuları arasında yok.';
-        }
-      }
-    }
-    this.guesses.push(g);
-    if (g.ok) this.endRound(player, 'correct', g);
-    else this.broadcast();
+    return text;
   }
 
-  // Rakip, reddedilen bir cevabı doğru kabul ederse puan cevabı yazana gider
-  accept(player, guessId) {
-    if (this.phase !== 'guess') return;
-    const g = this.guesses.find((x) => x.id === guessId);
-    if (!g || g.ok || g.by === player.id) return;
-    g.accepted = true;
-    this.endRound(this.players.find((p) => p.id === g.by), 'accepted', g);
+  readGuess(player, text) {
+    return this.phase === 'guess' ? this.readText(player, text) : null;
+  }
+
+  // name: doğru cevabın tam adı (kullanıcı yalnızca soyadını yazmış olabilir)
+  addGuess(player, text, { ok, name = null, note = null }) {
+    const g = { id: this.nextId++, by: player.id, text, ok, name: ok ? name : null, note };
+    this.guesses.push(g);
+    if (ok) this.endRound(player, 'correct', g);
+    else this.broadcast();
   }
 
   endRound(winner, reason, guess = null) {
@@ -351,10 +280,11 @@ class Room {
     this.endReason = reason;
     if (winner) winner.score++;
     const champion = this.players.find((p) => p.score >= this.target);
-    if (champion && this.phase !== 'over') {
-      // Maç bitti: giriş ekranındaki "Son maçlar" listesi için kaydet
+    if (champion && this.phase !== 'over' && !this.players.some((p) => p.bot)) {
+      // Maç bitti: giriş ekranındaki "Son maçlar" listesi için kaydet (bilgisayara karşı oynananlar hariç)
       this.onMatchEnd?.({
         players: this.players.map((p) => ({ name: p.name, score: p.score })),
+        mode: this.mode,
         at: Date.now(),
       });
     }
@@ -364,7 +294,7 @@ class Room {
   ready(player) {
     if (this.phase !== 'result') return;
     player.ready = true;
-    if (this.players.every((p) => p.ready)) this.startPick();
+    if (this.players.every((p) => p.ready || p.bot)) this.startRound();
     else this.broadcast();
   }
 
@@ -372,53 +302,65 @@ class Room {
     this.clearTimer();
     this.phase = phase;
     this.deadline = ms ? Date.now() + ms : null;
-    if (ms) this.timer = setTimeout(onTimeout, ms);
+    this.duration = ms || null;
+    if (ms) this.timer = setTimeout(() => safely(onTimeout), ms);
     this.broadcast();
+    const bot = this.players.find((p) => p.bot);
+    if (bot && ms) safely(() => this.game.bot(this, bot, createBrain(this.level)));
+  }
+
+  // Fazın kalan süresini kısaltır (hiç uzatmaz); yan işler sürer
+  hurry(ms, onTimeout) {
+    if (this.deadline - Date.now() <= ms) return;
+    clearTimeout(this.timer);
+    this.deadline = Date.now() + ms;
+    this.timer = setTimeout(() => safely(onTimeout), ms);
+  }
+
+  // Faz bitmeden çalışacak yan iş (ipucu açma, bilgisayarın hamlesi); faz değişirse iptal olur
+  after(ms, fn) {
+    const t = setTimeout(() => { this.side.delete(t); safely(fn); }, ms);
+    this.side.add(t);
   }
 
   clearTimer() {
     clearTimeout(this.timer);
     this.timer = null;
+    for (const t of this.side) clearTimeout(t);
+    this.side.clear();
   }
 
   broadcast() {
     for (const p of this.players) if (p.conn) send(p.conn, { t: 'state', state: this.view(p) });
   }
 
-  // Oyuncuya özel görünüm: rakibin seçimi sayaç bitene kadar gizli
+  // Oyuncuya özel görünüm. Gizli bilgi (rakibin seçimi, aranan oyuncu) modun view'ında süzülür.
   view(me) {
-    const revealed = !['lobby', 'pick', 'countdown'].includes(this.phase);
-    const data = this.data;
-    const playerInfo = (i) => (i >= 0 ? { name: data.players[i].name, id: data.players[i].id } : null);
+    const playing = this.phase !== 'lobby';
+    const ended = this.phase === 'result' || this.phase === 'over';
     return {
       code: this.code,
       phase: this.phase,
       round: this.round,
       target: this.target,
       mode: this.mode,
-      usedClubs: [...this.used].map((i) => data.clubs[i].id),
-      usedCountries: [...this.usedCountries],
+      level: this.level,
+      targets: this.game.targets,
       deadline: this.deadline,
+      duration: this.duration,
       now: Date.now(),
       you: me.id,
       host: this.players[0]?.id,
-      players: this.players.map((p) => {
-        const pick = this.picks.get(p.id);
-        const countryPick = this.countryPicks.get(p.id);
-        const kind = this.pickKind(p);
-        const showPick = p === me || revealed;
-        return {
-          id: p.id,
-          name: p.name,
-          score: p.score,
-          online: !!p.conn,
-          ready: p.ready,
-          picked: kind === 'club' ? pick !== undefined : countryPick !== undefined,
-          pickKind: kind,
-          club: showPick && kind === 'club' && pick !== undefined ? { i: pick, name: data.clubs[pick].name, country: data.clubs[pick].country, logo: data.clubs[pick].logo ?? null } : null,
-          country: showPick && kind === 'country' && countryPick !== undefined ? { id: countryPick, name: data.countryName(countryPick) } : null,
-        };
-      }),
+      lockUntil: me.lockUntil,
+      players: this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        bot: p.bot,
+        score: p.score,
+        online: p.bot || !!p.conn,
+        ready: p.ready,
+        ...(playing ? this.game.playerView?.(this, p, me) : null),
+      })),
       guesses: this.guesses.map((g) => ({
         id: g.id,
         by: g.by,
@@ -427,13 +369,13 @@ class Room {
         accepted: !!g.accepted,
         note: g.note,
       })),
-      result: ['result', 'over'].includes(this.phase)
+      ...(playing ? this.game.view(this, me) : null),
+      result: ended
         ? {
             winner: this.roundWinner,
             reason: this.endReason,
-            guess: this.winningGuess ? { text: this.winningGuess.text, player: playerInfo(this.winningGuess.player) } : null,
-            total: this.answers.length,
-            answers: this.answers.slice(0, SHOWN_ANSWERS).map((i) => data.players[i].name),
+            guess: this.winningGuess ? { text: this.winningGuess.text, name: this.winningGuess.name } : null,
+            ...this.game.result(this),
           }
         : null,
     };
@@ -446,4 +388,9 @@ function cleanName(name) {
 
 function send(conn, msg) {
   if (conn && conn.readyState === 1) conn.send(JSON.stringify(msg));
+}
+
+// Zamanlayıcıdan gelen bir hata bütün sunucuyu (ve diğer odaları) düşürmesin
+function safely(fn) {
+  try { fn(); } catch (err) { console.error(err); }
 }
