@@ -5,18 +5,24 @@ import crypto from 'node:crypto';
 import { MODES } from './modes/index.js';
 import { createBrain, DEFAULT_LEVEL, LEVELS } from './bot.js';
 import { createPuzzles } from './puzzles.js';
+import { START_RATING } from './elo.js';
 
 const COUNTDOWN_MS = 3_000;
 const GUESS_COOLDOWN_MS = 600;
 const ROOM_IDLE_MS = 15 * 60_000;
 const MAX_PLAYERS = 2;
+// Maç sürerken bağlantısı kopan oyuncunun dönme süresi; dönmezse maçı kaybeder
+export const GRACE_MS = 60_000;
 
 export class GameServer {
-  constructor(data) {
+  // record: biten maçı kalıcı kayda yazan işlev (hesaplar açıksa); oyunculara Elo değişimini döndürür
+  constructor(data, { record = null, graceMs = GRACE_MS } = {}) {
     this.data = data;
     this.puzzles = createPuzzles(data);
     this.rooms = new Map();
     this.recentMatches = []; // giriş ekranındaki "Son maçlar" listesi (yalnızca biten maçlar)
+    this.record = record;
+    this.graceMs = graceMs;
     setInterval(() => this.cleanup(), 60_000).unref();
   }
 
@@ -50,28 +56,29 @@ export class GameServer {
     }
   }
 
-  // bot: true ise ikinci oyuncu bilgisayardır
+  // bot: true ise ikinci oyuncu bilgisayardır. Bağlantıda hesap varsa (conn.user) oyuncu hesabın adıyla girer.
   create(conn, { name, bot }) {
-    name = cleanName(name);
+    name = conn.user ? conn.user.name : cleanName(name);
     if (!name) return send(conn, { t: 'error', msg: 'Bir isim yaz.' });
     let code;
     do code = String(Math.floor(1000 + Math.random() * 9000));
     while (this.rooms.has(code));
-    const room = new Room(code, this.data, this.puzzles, (m) => this.recordMatch(m));
+    const room = new Room(code, this.data, this.puzzles, { onMatchEnd: (m) => this.recordMatch(m), record: this.record, graceMs: this.graceMs });
     this.rooms.set(code, room);
-    const player = room.addPlayer(name);
+    const player = room.addPlayer(name, false, conn.user);
     if (bot === true) room.addPlayer('Bilgisayar', true);
     this.attach(conn, room, player);
   }
 
   join(conn, { code, name }) {
-    name = cleanName(name);
+    name = conn.user ? conn.user.name : cleanName(name);
     const room = this.rooms.get(String(code || '').trim());
     if (!name) return send(conn, { t: 'error', msg: 'Bir isim yaz.' });
     if (!room) return send(conn, { t: 'error', msg: 'Bu kodla bir oda yok.' });
     if (room.players.length >= MAX_PLAYERS) return send(conn, { t: 'error', msg: 'Oda dolu.' });
     if (room.phase !== 'lobby') return send(conn, { t: 'error', msg: 'Oyun başlamış.' });
-    this.attach(conn, room, room.addPlayer(name));
+    if (conn.user && room.players.some((p) => p.user?.id === conn.user.id)) return send(conn, { t: 'error', msg: 'Bu hesap zaten bu odada.' });
+    this.attach(conn, room, room.addPlayer(name, false, conn.user));
   }
 
   rejoin(conn, { code, token }) {
@@ -86,6 +93,7 @@ export class GameServer {
     player.conn = conn;
     conn.room = room;
     conn.player = player;
+    room.reconnected(player);
     send(conn, { t: 'joined', code: room.code, token: player.token, you: player.id });
     room.broadcast();
   }
@@ -93,7 +101,7 @@ export class GameServer {
   leave(conn) {
     const { room, player } = conn;
     if (!room || !player) return;
-    room.removePlayer(player);
+    room.leave(player);
     conn.room = conn.player = null;
     send(conn, { t: 'left' });
     if (room.players.every((p) => p.bot)) this.deleteRoom(room);
@@ -106,12 +114,14 @@ export class GameServer {
     if (room.phase === 'lobby' && room.players.length > 1 && player !== room.players[0]) {
       room.removePlayer(player);
     } else {
+      room.dropped(player);
       room.broadcast();
     }
   }
 
   deleteRoom(room) {
     room.clearTimer();
+    room.players.forEach((p) => room.reconnected(p)); // dönme süresi sayaçları da kapansın
     this.rooms.delete(room.code);
   }
 
@@ -125,11 +135,18 @@ export class GameServer {
 }
 
 class Room {
-  constructor(code, data, puzzles, onMatchEnd = null) {
+  constructor(code, data, puzzles, { onMatchEnd = null, record = null, graceMs = GRACE_MS } = {}) {
     this.code = code;
     this.data = data;
     this.puzzles = puzzles;
     this.onMatchEnd = onMatchEnd;
+    this.record = record;
+    this.graceMs = graceMs;
+    this.live = false; // maç başladı ve henüz bitmedi: kaçan ya da dönmeyen oyuncu kaybeder
+    this.feats = new Map(); // oyuncu -> bu maçtaki başarılar (rozetler için; ör. İlk 11'de on bir isim)
+    this.outcome = null; // biten maçın Elo ve rozet sonucu (kayıt bitince dolar)
+    this.forfeited = null; // { by, name, how: 'left' | 'disconnect' } maç hükmen bittiyse
+    this.matchNo = 0;
     this.players = [];
     this.mode = 'classic'; // bkz. modes/index.js
     this.level = DEFAULT_LEVEL; // bilgisayar rakibin zorluğu
@@ -160,32 +177,140 @@ class Room {
     this.players.forEach((p) => { p.lockUntil = 0; });
   }
 
-  addPlayer(name, bot = false) {
+  // user: { id, name, ratings } hesaplı oyuncu; yoksa misafir
+  addPlayer(name, bot = false, user = null) {
     const player = {
       id: this.nextId++,
       name,
       bot,
+      user: bot ? null : user ? { id: user.id, name: user.name, ratings: { ...user.ratings } } : null,
       token: crypto.randomBytes(16).toString('hex'),
       score: 0,
       ready: false,
       lastGuessAt: 0,
       lockUntil: 0,
       conn: null,
+      graceTimer: null,
+      graceUntil: null,
     };
     this.players.push(player);
     return player;
   }
 
   removePlayer(player) {
+    this.reconnected(player);
     this.players = this.players.filter((p) => p !== player);
-    if (this.phase !== 'lobby') {
-      this.clearTimer();
-      this.phase = 'lobby';
-      this.players.forEach((p) => { p.score = 0; p.ready = false; });
-      this.match = {};
-      this.resetRound();
-    }
+    // Biten maçın sonucu ekranda kalır; yarıda kalan maç lobiye döner
+    if (this.phase !== 'lobby' && this.phase !== 'over') this.toLobby();
     this.broadcast();
+  }
+
+  toLobby() {
+    this.clearTimer();
+    this.live = false;
+    this.phase = 'lobby';
+    this.deadline = this.duration = null;
+    this.players.forEach((p) => { p.score = 0; p.ready = false; });
+    this.match = {};
+    this.forfeited = null;
+    this.resetRound();
+  }
+
+  // Maç sürerken çıkan oyuncu kaçmış sayılır, rakibi kazanır. Rakip de bağlantıda değilse maç sonuçsuz kapanır.
+  leave(player) {
+    const other = this.opponent(player);
+    if (this.live && other && !other.bot) {
+      if (other.conn) this.forfeit(player, 'left');
+      else this.toLobby();
+    }
+    this.removePlayer(player);
+  }
+
+  // Bağlantısı kopan oyuncuya dönme süresi (yalnız insana karşı oynanan, süren maçta)
+  dropped(player) {
+    const other = this.opponent(player);
+    if (!this.live || !other || other.bot || player.graceTimer) return;
+    player.graceUntil = Date.now() + this.graceMs;
+    player.graceTimer = setTimeout(() => safely(() => this.graceOver(player)), this.graceMs);
+  }
+
+  reconnected(player) {
+    clearTimeout(player.graceTimer);
+    player.graceTimer = null;
+    player.graceUntil = null;
+  }
+
+  graceOver(player) {
+    this.reconnected(player);
+    if (!this.live || player.conn || !this.players.includes(player)) return;
+    if (this.opponent(player)?.conn) this.forfeit(player, 'disconnect');
+    else { this.toLobby(); this.broadcast(); } // ikisi de yok: sonuçsuz
+  }
+
+  forfeit(loser, how) {
+    const winner = this.opponent(loser);
+    if (!this.live || !winner) return;
+    this.clearTimer();
+    this.roundWinner = winner.id;
+    this.winningGuess = null;
+    this.endReason = 'forfeit';
+    this.forfeited = { by: loser.id, name: loser.name, how };
+    this.finishMatch(winner);
+    this.setPhase('over', null);
+  }
+
+  // Bu maçta kazanılan başarı (rozet koşulu); modlar çağırır
+  feat(player, id) {
+    if (!this.feats.has(player)) this.feats.set(player, new Set());
+    this.feats.get(player).add(id);
+  }
+
+  // İki oyuncu da hesaplıysa (ve aynı hesap değilse) maç Elo'yu etkiler
+  get rated() {
+    const [a, b] = this.players;
+    return !!(a?.user && b?.user && a.user.id !== b.user.id);
+  }
+
+  // Maç bitti (normal ya da hükmen): "Son maçlar" listesi ve hesaplı oyuncular için kalıcı kayıt
+  finishMatch(winner) {
+    if (!this.live) return;
+    this.live = false;
+    const forfeit = this.endReason === 'forfeit';
+    const hasBot = this.players.some((p) => p.bot);
+    if (!forfeit && !hasBot) {
+      this.onMatchEnd?.({ players: this.players.map((p) => ({ name: p.name, score: p.score })), mode: this.mode, at: Date.now() });
+    }
+    const players = this.players.map((p) => ({
+      kind: p.bot ? 'bot' : p.user ? 'account' : 'guest',
+      userId: p.user?.id ?? null,
+      name: p.name,
+      score: p.score,
+      won: p === winner,
+      feats: [...(this.feats.get(p) ?? [])],
+    }));
+    if (!this.record || !players.some((p) => p.kind === 'account')) return;
+    const no = ++this.matchNo;
+    const seats = this.players.slice();
+    this.outcome = { pending: true };
+    Promise.resolve()
+      .then(() => this.record({ mode: this.mode, level: hasBot ? this.level : null, reason: forfeit ? 'forfeit' : 'normal', target: this.target, players }))
+      .then((result) => {
+        if (no !== this.matchNo) return; // bu arada yeni maç başladıysa eski sonucu gösterme
+        const byPlayer = {};
+        for (const p of seats) {
+          const r = p.user && result?.[p.user.id];
+          if (!r) continue;
+          byPlayer[p.id] = r;
+          p.user.ratings.all = r.rating;
+          p.user.ratings[this.mode] = r.modeRating;
+        }
+        this.outcome = byPlayer;
+        this.broadcast();
+      })
+      .catch((err) => {
+        console.error('Maç kaydedilemedi:', err.message);
+        if (no === this.matchNo) { this.outcome = { error: true }; this.broadcast(); }
+      });
   }
 
   opponent(player) {
@@ -226,16 +351,19 @@ class Room {
     this.players.forEach((p) => { p.score = 0; });
     this.match = {}; // yeni maç: kilitler sıfırlanır
     this.round = 0;
+    this.live = true;
+    this.feats = new Map();
+    this.outcome = null;
+    this.forfeited = null;
+    this.matchNo++;
     this.startRound();
   }
 
   // Maç bitince kurucu odayı bozmadan lobiye dönüp başka mod seçebilir
   backToLobby(player) {
     if (player !== this.players[0] || this.phase !== 'over') return;
-    this.players.forEach((p) => { p.score = 0; p.ready = false; });
-    this.match = {};
-    this.resetRound();
-    this.setPhase('lobby', null);
+    this.toLobby();
+    this.broadcast();
   }
 
   startRound() {
@@ -281,14 +409,7 @@ class Room {
     this.endReason = reason;
     if (winner) winner.score++;
     const champion = this.players.find((p) => p.score >= this.target);
-    if (champion && this.phase !== 'over' && !this.players.some((p) => p.bot)) {
-      // Maç bitti: giriş ekranındaki "Son maçlar" listesi için kaydet (bilgisayara karşı oynananlar hariç)
-      this.onMatchEnd?.({
-        players: this.players.map((p) => ({ name: p.name, score: p.score })),
-        mode: this.mode,
-        at: Date.now(),
-      });
-    }
+    if (champion) this.finishMatch(champion); // "Son maçlar" (bilgisayar maçları hariç) ve hesap kaydı
     this.setPhase(champion ? 'over' : 'result', null);
   }
 
@@ -337,7 +458,9 @@ class Room {
 
   // Oyuncuya özel görünüm. Gizli bilgi (rakibin seçimi, aranan oyuncu) modun view'ında süzülür.
   view(me) {
-    const playing = this.phase !== 'lobby';
+    // Hükmen biten maçta tur yarım kalmış olabilir; modun tur görünümü gösterilmez
+    const forfeit = this.endReason === 'forfeit';
+    const playing = this.phase !== 'lobby' && !forfeit;
     const ended = this.phase === 'result' || this.phase === 'over';
     return {
       code: this.code,
@@ -360,8 +483,12 @@ class Room {
         score: p.score,
         online: p.bot || !!p.conn,
         ready: p.ready,
+        account: !!p.user,
+        elo: p.user ? p.user.ratings?.[this.mode] ?? START_RATING : null,
+        graceUntil: p.graceUntil, // bağlantısı koptuysa dönmesi gereken son an
         ...(playing ? this.game.playerView?.(this, p, me) : null),
       })),
+      rated: this.rated,
       guesses: this.guesses.map((g) => ({
         id: g.id,
         by: g.by,
@@ -376,9 +503,11 @@ class Room {
             winner: this.roundWinner,
             reason: this.endReason,
             guess: this.winningGuess ? { text: this.winningGuess.text, name: this.winningGuess.name } : null,
-            ...this.game.result(this),
+            ...(forfeit ? { forfeit: this.forfeited } : this.game.result(this)),
           }
         : null,
+      // Maç bitince: { [oyuncu id]: { rated, rating, delta, modeRating, modeDelta, badges } }, kayıt sürerken { pending }
+      outcome: this.phase === 'over' ? this.outcome : null,
     };
   }
 }

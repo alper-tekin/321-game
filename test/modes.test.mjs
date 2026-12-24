@@ -349,16 +349,23 @@ test('bozuk mesajlar her modda ve her aşamada zararsızdır', (t) => {
   assert.equal(errors.mock.callCount(), 0, String(errors.mock.calls[0]?.arguments[0]?.stack));
 });
 
-test('tur ortasında çıkılabilir: rakip lobiye döner, bilgisayarla oynanan oda kapanır', (t) => {
+test('tur ortasında çıkan maçı kaybeder: rakip hükmen kazanır, lobiye dönebilir; bilgisayarla oynanan oda kapanır', (t) => {
   const errors = mock.method(console, 'error', () => {});
   t.after(() => errors.mock.restore());
   const { game, a, b, room, tick } = setup(t, 'grid');
   tick(3_000);
   assert.equal(room.phase, 'grid');
+  const leaver = a.player.id;
   game.handle(a, { t: 'leave' });
   assert.equal(a.sent.at(-1).t, 'left');
+  const s = lastState(b);
+  assert.equal(s.phase, 'over');
+  assert.equal(s.result.reason, 'forfeit');
+  assert.equal(s.result.winner, b.player.id);
+  assert.deepEqual(s.result.forfeit, { by: leaver, name: 'Alper', how: 'left' });
+  assert.equal(s.host, b.player.id, 'kalan oyuncu kurucu olur');
+  game.handle(b, { t: 'lobby' });
   assert.equal(lastState(b).phase, 'lobby');
-  assert.equal(lastState(b).host, b.player.id, 'kalan oyuncu kurucu olur');
   const c = conn();
   game.handle(c, { t: 'create', name: 'Can', bot: true });
   game.handle(c, { t: 'start', mode: 'wordleClub' });
