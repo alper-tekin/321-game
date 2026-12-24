@@ -1,7 +1,8 @@
 # 3-2-1 Football
 
 A football trivia duel for two players on separate devices, or for one player against the computer.
-Eight games share one database of 1,600+ clubs and 120,000+ footballers.
+Nine games share one database of 1,600+ clubs and 120,000+ footballers. Playing needs no account; an optional
+account keeps your match history, badges and Elo rating.
 
 **Live:** https://three21-futbol-j61h.onrender.com
 
@@ -21,6 +22,7 @@ Eight games share one database of 1,600+ clubs and 120,000+ footballers.
 | **Zincir** (chain) | Take turns naming a player who shares a club with the previous one. The linking club is burned, and the clock gets shorter as the chain grows. Whoever gets stuck loses the round. |
 | **Ortak takım** (common club) | Two players are shown. First to name a club both have played for scores. |
 | **Takım bilmecesi** / **Futbolcu bilmecesi** | Wordle-style: both players race to find the same hidden club or footballer surname in six tries. You see your rival's colours, not their letters. |
+| **İlk 11** (starting XI) | The starting line-up of a real match (a final, a World Cup or a Euro game) with only the shirt numbers showing. In 90 seconds, name as many of the eleven as you can; you only see how many your rival has found. Whoever finds more takes the round; at the end every name is revealed with who found it. |
 
 Small typos and surname-only answers are accepted (`snejder` → Wesley Sneijder), and so are everyday club
 names (`roma`, `fener`, `man city`). A name that isn't in the database never costs a turn; a real but wrong
@@ -41,6 +43,31 @@ It is a simple simulation that runs on the server, with no AI service involved. 
 depends on how famous the footballer is, and the difficulty level sets its knowledge, speed and error rate.
 It plays through the same moves as a human and has no access to your secret picks before they are revealed.
 
+## Accounts and Elo
+
+Accounts are optional and only available when a database is configured (see Deployment); without one the
+site works exactly as before.
+
+- **Sign-up:** username (3-16 letters, digits, `.` or `_`; case and Turkish letters don't make a new name) and a
+  password of at least 8 characters. Passwords are stored as salted scrypt hashes (N=2^14, r=8, p=5); the session
+  token lives in an HttpOnly, SameSite=Lax cookie and only its SHA-256 is stored.
+- **Login limits:** 5 wrong passwords per account and address, 20 per account and 50 per address in 15 minutes;
+  at most 5 sign-ups per address per hour.
+- **Deleting an account** asks for the password and removes the account, sessions, ratings and badges. Opponents
+  keep the match in their history, shown as "Silinmiş hesap".
+- **Profile** (`#oyuncu/<name>`): overall and per-game Elo, wins per game, the last 20 matches and badges.
+  **Leaderboard** (`#siralama/<game>`): overall and per game.
+
+Elo is computed on the server:
+
+- Everyone starts at 1000 overall and in each game; K=32, and the winner gains what the loser drops.
+- Ratings change only when both players are signed in to different accounts. Games against the computer or a
+  guest are stored in the history but do not change ratings.
+- Leaving a running match loses it; the opponent wins by forfeit. A player who disconnects has 60 seconds to come
+  back, otherwise they lose. If both players are gone the match ends without a result.
+- Repeated matches between the same two accounts count less: each further rated match between them within 24
+  hours halves the rating change.
+
 ## Running locally
 
 Requires Node.js 20 or later.
@@ -52,6 +79,13 @@ npm start
 
 The game runs at `http://localhost:3210`. Devices on the same Wi-Fi network can join using your computer's
 local IP address (e.g. `http://192.168.0.13:3210`).
+
+To try accounts locally without a database server, use the bundled in-process Postgres (a dev dependency):
+
+```bash
+DATABASE_URL=pglite:memory npm start     # forgotten on restart
+DATABASE_URL=pglite:./.data npm start    # kept in the .data folder (git-ignored)
+```
 
 ## Data
 
@@ -84,6 +118,14 @@ long because Wikipedia limits the request rate):
 npm run build-data
 ```
 
+### Starting line-ups
+
+`data/lineups.json` holds the starting elevens used by İlk 11: Champions League and UEFA Cup / Europa League
+finals, the 2000 Super Cup, and World Cup (1998-2022) and Euro (2000-2024) matches, read from the line-up tables
+on English Wikipedia (CC BY-SA) by `npm run build-lineups`. Players are matched to `football.json` by Wikidata
+ID; a line-up is kept only if all eleven match and at least six are well known (Turkish teams are always kept).
+Kit colours are the ones worn in that match.
+
 ### Manual corrections
 
 Wikidata is sometimes slow to record recent transfers, and occasionally wrong. Club memberships can be
@@ -95,15 +137,20 @@ caught up.
 
 | Path | Description |
 |---|---|
-| `server.js` | HTTP server, static files, `/api/clubs`, `/api/players` and the WebSocket endpoint |
+| `server.js` | Entry point: loads the data, opens the database if `DATABASE_URL` is set, starts the server |
+| `site.js` | HTTP server, static files, security headers, data endpoints and the WebSocket endpoint |
+| `api.js` | Account endpoints: `/api/me`, `/api/register`, `/api/login`, `/api/logout`, `/api/account`, `/api/profile/:name`, `/api/leaderboard` |
+| `accounts.js` | Accounts, sessions, profiles, leaderboard and match records (Elo, stats, badges) |
+| `db.js` | Postgres connection (`pg`, or PGlite for development and tests) and schema migrations |
+| `elo.js`, `badges.js`, `limits.js` | Rating maths, badge rules, login attempt limits |
 | `game.js` | Rooms, turns, timers and scoring (the server is the source of truth) |
 | `modes/` | The rules of each game; every mode implements the interface described in `modes/index.js` |
 | `puzzles.js` | Generates questions: careers, player pairs, boards, chain starts and hidden words |
 | `bot.js` | The computer opponent's knowledge, speed and error rate per difficulty level |
 | `data.js` | Loads the dataset, finds common players and checks answers |
-| `public/` | Mobile-first browser client: `app.js` (connection, lobby, classic screens), `play.js` (the other games), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server) |
-| `scripts/build-data.mjs` | Data build script |
-| `test/` | Room and mode rules, question generation, computer opponent and answer matching against the real dataset |
+| `public/` | Mobile-first browser client: `app.js` (connection, classic screens, results), `start.js` (home and room screen), `stage.js` and `pitch.js` (the self-playing sample and the line-up pitch), `play.js` and `lineup.js` (the other games), `account.js` (sign-in, profile, leaderboard), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server) |
+| `scripts/build-data.mjs`, `scripts/build-lineups.mjs` | Data build scripts |
+| `test/` | Room and mode rules, forfeits, question generation, computer opponent, answer matching against the real dataset, line-up data, accounts and Elo against an in-process Postgres, and the HTTP / WebSocket server end to end |
 
 ## Themes
 
@@ -121,3 +168,8 @@ npm test
 The repository includes a `render.yaml` blueprint for [Render](https://render.com)'s free plan. Every push to
 `main` is deployed automatically. Free instances sleep after 15 minutes of inactivity, so the first request
 after a break can take about 50 seconds.
+
+Render's free instances have no persistent disk, so accounts need an external database. A free
+[Neon](https://neon.tech) Postgres project is enough: create one, copy its connection string and set it as the
+`DATABASE_URL` environment variable in the Render dashboard (Environment). Never commit it; the repository is
+public. The tables are created on the first start. Without `DATABASE_URL` the site runs without accounts.

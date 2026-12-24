@@ -6,3 +6,6 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL # Neon bağlantı adresi; değeri yalnız Render panelinde girilir, repoya yazılmaz
+        sync: false
