@@ -124,7 +124,7 @@ npm run build-data
 finals, the 2000 Super Cup, and World Cup (1998-2022) and Euro (2000-2024) matches, read from the line-up tables
 on English Wikipedia (CC BY-SA) by `npm run build-lineups`. Players are matched to `football.json` by Wikidata
 ID; a line-up is kept only if all eleven match and at least six are well known (Turkish teams are always kept).
-Kit colours are the ones worn in that match.
+Kits show each team's usual colours, not necessarily the shirt worn that day.
 
 ### Manual corrections
 

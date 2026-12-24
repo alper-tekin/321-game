@@ -261,24 +261,34 @@ const CLUBS = {
   'CSKA Moscow': 'CSKA Moskova', 'Zenit Saint Petersburg': 'Zenit', 'Sporting CP': 'Sporting', 'Paris Saint-Germain': 'PSG',
   'Manchester United': 'Manchester United', 'Atlético Madrid': 'Atlético Madrid', Dnipro: 'Dnipro',
 };
-// Çizgili formaların ikinci rengi (veride yalnız gövde rengi var)
-const STRIPES = {
-  Barcelona: ['#a50044', '#004d98'], Inter: ['#0068a8', '#111111'], Milan: ['#fb090b', '#111111'], Juventus: ['#111111', '#f5f5f5'],
-  'Atlético Madrid': ['#cb3524', '#f5f5f5'], 'Athletic Bilbao': ['#ee2523', '#f5f5f5'], Arjantin: ['#75aadb', '#f5f5f5'],
-  Paraguay: ['#d52b1e', '#f5f5f5'], Hırvatistan: ['#e8112d', '#f5f5f5'], 'Newcastle United': ['#111111', '#f5f5f5'],
-  'Sporting': ['#008057', '#f5f5f5'], Celtic: ['#018749', '#f5f5f5'], Feyenoord: ['#e3001b', '#f5f5f5'],
+// Takımların bilinen forma renkleri. Sayfadaki gövde rengi güvenilmez: desenli formalarda çoğu kez beyaz yazar,
+// gerçek renk ayrı bir resimdedir. [renk] düz, [renk, renk, tür]: half yarım yarım, stripe çubuklu, band ortası şeritli.
+const WHITE = '#f4f4f4', BLACK = '#141414';
+const KITS = {
+  Fransa: ['#1f3a93'], Almanya: [WHITE], İngiltere: [WHITE], İspanya: ['#c8102e'], İtalya: ['#1f5fbf'], Hollanda: ['#ff6a13'],
+  Portekiz: ['#a6192e'], Brezilya: ['#ffdc02'], Hırvatistan: ['#e0202b', WHITE, 'stripe'], Arjantin: ['#75aadb', WHITE, 'stripe'],
+  İsviçre: ['#d52b1e'], Belçika: ['#d4121a'], Türkiye: ['#e30a17'], Japonya: ['#1b2f7f'], İsveç: ['#ffcd00'], Danimarka: ['#c8102e'],
+  Rusya: ['#b5121b'], Yunanistan: ['#0d5eaf'], Uruguay: ['#6cabdd'], Çekya: ['#c8102e'], Polonya: [WHITE], Slovakya: ['#0b4ea2'],
+  Meksika: ['#006847'], Kolombiya: ['#fcd116'], Sırbistan: ['#c6363c'], Şili: ['#d52b1e'], İzlanda: ['#02529c'], Fas: ['#c1272d'],
+  Kamerun: ['#007a5e'], 'Fildişi Sahili': ['#ff8200'], Galler: ['#c8102e'], Avusturya: ['#d3202b'], Avustralya: ['#ffcd00'],
+  Ukrayna: ['#ffd500'], Nijerya: ['#008751'], İrlanda: ['#169b62'], 'Bosna-Hersek': ['#002f6c'], Gana: [WHITE], Senegal: [WHITE], ABD: [WHITE],
+  'Real Madrid': [WHITE], 'Manchester United': ['#da291c'], Liverpool: ['#c8102e'], Milan: ['#c8102e', BLACK, 'stripe'], Sevilla: [WHITE],
+  Barcelona: ['#a50044', '#004d98', 'stripe'], Juventus: [BLACK, WHITE, 'stripe'], Inter: ['#0068a8', BLACK, 'stripe'],
+  'Bayern Münih': ['#dc052d'], Chelsea: ['#034694'], 'Atlético Madrid': ['#cb3524', WHITE, 'stripe'], Ajax: [WHITE, '#d2122e', 'band'],
+  Arsenal: ['#ef0107'], 'Borussia Dortmund': ['#fde100'], Marsilya: [WHITE], Galatasaray: ['#f6b221', '#a4123f', 'half'],
+  Fenerbahçe: ['#ffed00', '#00296b', 'stripe'], Beşiktaş: [BLACK, WHITE, 'stripe'], Trabzonspor: ['#7a1f3d', '#3aa0dc', 'stripe'],
+  Benfica: ['#e30613'], PSG: ['#0b1f4b', '#da291c', 'band'], 'Manchester City': ['#6cabdd'], Parma: ['#ffd400', '#1b3f94', 'half'],
+  Valencia: [WHITE], 'CSKA Moskova': ['#c8102e', '#1b3f94', 'half'], Zenit: ['#0090d0'], 'Şahtar Donetsk': ['#ff6600'],
+  'Werder Bremen': ['#1d9053'], Porto: ['#00428c', WHITE, 'stripe'], 'Athletic Bilbao': ['#ee2523', WHITE, 'stripe'],
+  'Tottenham Hotspur': [WHITE], Villarreal: ['#ffe667'], Roma: ['#8e1f2f'], Atalanta: ['#1e71b8', BLACK, 'stripe'], 'Bayer Leverkusen': ['#e32221'],
 };
 
 const teamName = (t) => (t.kind === 'nation' ? NATIONS[t.code] ?? null : CLUBS[t.text] ?? t.text);
 
+// Tabloda olmayan takımda sayfadaki gövde rengi; o da yazmıyorsa koyu gri
 export function kitOf(name, kit = {}) {
-  const color = (c) => (/^[0-9a-f]{6}$/i.test(c ?? '') ? `#${c.toLowerCase()}` : null);
-  const body = color(kit.body) ?? '#3a4a63';
-  const left = color(kit.leftarm), right = color(kit.rightarm);
-  const near = (a, b) => [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) < 60);
-  if (STRIPES[name]?.some((c) => near(c, body))) return [...STRIPES[name], 'stripe'];
-  if (left && right && left !== right && /half|_[a-z]+\d*h\b/i.test(kit.pattern_b ?? '')) return [left, right, 'half'];
-  return [body, body, 'plain'];
+  const [a, b = a, kind = 'plain'] = KITS[name] ?? [/^[0-9a-f]{6}$/i.test(kit.body ?? '') ? `#${kit.body.toLowerCase()}` : '#3a4a63'];
+  return [a, b, kind];
 }
 
 // ---------- Ana akış ----------
@@ -296,7 +306,7 @@ async function main() {
 
   const seen = new Set();
   const lineups = [];
-  const skipped = { unknownTeam: 0, unmatched: 0, obscure: 0, duplicate: 0 };
+  const skipped = { unknownTeam: 0, noFormation: 0, unmatched: 0, obscure: 0, duplicate: 0 };
   for (const m of matches) {
     const names = m.teams.map(teamName);
     if (names.some((n) => !n)) { skipped.unknownTeam += 2; continue; }
@@ -304,6 +314,7 @@ async function main() {
     if (seen.has(key)) { skipped.duplicate += 2; continue; }
     seen.add(key);
     m.lineups.forEach((list, side) => {
+      if (list.some((p) => ['DF', 'MF', 'FW'].includes(p.pos))) { skipped.noFormation++; return; } // dizilişi yazılmamış, sahaya yerleşmez
       const players = list.map((p) => {
         const rec = byId.get(ids.get(p.target));
         if (!rec) return null;

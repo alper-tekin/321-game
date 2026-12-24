@@ -924,7 +924,8 @@ body:has(.start) #toast { bottom: auto; top: 62px; z-index: 30; }
 .lineup { display: grid; gap: 12px; align-content: start; flex: 1; }
 .lineup.countdown { place-items: center; align-content: center; }
 .match h2 { font: 900 30px/1.05 var(--font-display); letter-spacing: -.03em; }
-.match p { color: var(--muted); font-size: 15px; margin-top: 3px; }
+.match p { color: var(--muted); font-size: 15px; margin-top: 3px; text-wrap: balance; }
+.match span { white-space: nowrap; }
 .pitch { display: block; width: 100%; max-height: max(360px, calc(100dvh - 318px)); }
 .scene .pitch { height: 206px; width: auto; max-width: 100%; }
 .grass { fill: color-mix(in srgb, #1c7a43 62%, var(--bg)); }
@@ -934,6 +935,7 @@ body:has(.start) #toast { bottom: auto; top: 62px; z-index: 30; }
 .shirt.open path { fill: revert-layer; stroke-dasharray: none; stroke: rgba(255, 255, 255, .9); }
 .shirt text { text-anchor: middle; font-family: var(--font); fill: #fff; paint-order: stroke; stroke: rgba(0, 0, 0, .62); stroke-width: 3px; stroke-linejoin: round; }
 .shirt .no { font-size: 13px; font-weight: 800; }
+.shirt.open.light .no { fill: #14202f; stroke: none; }
 .shirt .who { font-size: 11.5px; font-weight: 700; }
 .shirt.fresh { animation: land .4s cubic-bezier(.2, 1.4, .4, 1) both; }
 .shirt.me .who { fill: #7fd4ff; } .shirt.rival .who { fill: #ffa88f; } .shirt.both .who { fill: #7ff0b0; }

@@ -16,7 +16,7 @@ test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri
     assert.ok(t.team && t.opponent && t.game, where);
     assert.match(t.date, /^\d{4}-\d{2}-\d{2}$/, where);
     assert.equal(t.kit.length, 3, where);
-    assert.ok(t.kit.slice(0, 2).every((c) => /^#[0-9a-f]{6}$/.test(c)) && ['plain', 'half', 'stripe'].includes(t.kit[2]), where);
+    assert.ok(t.kit.slice(0, 2).every((c) => /^#[0-9a-f]{6}$/.test(c)) && ['plain', 'half', 'stripe', 'band'].includes(t.kit[2]), where);
     assert.equal(t.players.length, 11, where);
     assert.equal(t.players.filter((p) => p.pos === 'GK').length, 1, `${where}: tek kaleci`);
     assert.equal(new Set(t.players.map((p) => p.no)).size, 11, `${where}: forma numaraları farklı`);
@@ -30,6 +30,20 @@ test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri
   const has = (team, date) => teams.some((t) => t.team === team && t.date === date);
   assert.ok(has('Galatasaray', '2000-05-17'), 'UEFA Kupası finali');
   assert.ok(has('Türkiye', '2002-06-22'), '2002 Senegal çeyrek finali');
+});
+
+test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes sahanın içindedir', async () => {
+  globalThis.document ??= { getElementById: () => null, addEventListener() {} }; // pitch.js tarayıcı yardımcılarını içe aktarır
+  globalThis.matchMedia ??= () => ({ matches: false });
+  const { spots } = await import('../public/pitch.js');
+  for (const t of teams) {
+    const at = spots(t.players);
+    at.forEach(([x, y], i) => {
+      const who = `${t.team} ${t.date}: ${t.players[i].name}`;
+      assert.ok(x > 15 && x < 345 && y > 15 && y < 350, `${who} saha dışında (${x}, ${y})`);
+      at.slice(i + 1).forEach(([x2, y2], k) => assert.ok(Math.abs(x - x2) >= 36 || Math.abs(y - y2) >= 34, `${who} ile ${t.players[i + 1 + k].name} üst üste`));
+    });
+  }
 });
 
 test('kadroda isim bulma: tam ad, kısa ad, takma ad, soyadı, yazım hatası; aynı soyadında belirsizlik', () => {
@@ -97,7 +111,8 @@ ${rows('B').replace('[[B Oyuncu 9 (footballer)|B 9]]', '{{sortname|Elhadji|Diouf
   assert.deepEqual(m.lineups[0][0], { pos: 'GK', no: 1, target: 'A Oyuncu 1 (footballer)', text: 'A 1' });
   assert.ok(!m.lineups.flat().some((p) => /Yedek|Direktör/.test(p.target)));
   assert.deepEqual(m.lineups[1].find((p) => p.no === 9), { pos: 'CF', no: 9, target: 'El Hadji Diouf', text: 'Elhadji Diouf' });
-  assert.deepEqual(kitOf('Türkiye', m.kits[0]), ['#ff0000', '#ff0000', 'plain']);
+  assert.deepEqual(kitOf('Türkiye', m.kits[0]), ['#e30a17', '#e30a17', 'plain'], 'takımın bilinen rengi');
+  assert.deepEqual(kitOf('Tabloda Olmayan', m.kits[0]), ['#ff0000', '#ff0000', 'plain'], 'sayfadaki gövde rengi');
   assert.deepEqual(parseTeam('[[AC Milan|Milan]] {{fbaicon|ITA|2003}}'), { kind: 'club', text: 'Milan' });
   assert.deepEqual(playerRef('{{flagicon|BRA}} [[Dida (footballer, born 1973)|Dida]] ([[Captain (association football)|c]])'), { target: 'Dida (footballer, born 1973)', text: 'Dida' });
 });

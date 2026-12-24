@@ -7,7 +7,7 @@ let seen = 0; // son gösterilen notun sırası: yanlış cevap bir kez sallanı
 
 function title(team) {
   const date = new Date(`${team.date}T12:00`).toLocaleDateString('tr-TR', { dateStyle: 'long' });
-  return `<div class="match"><h2>${esc(team.team)}</h2><p>${esc(team.game)}, ${esc(team.opponent)} maçı${team.score ? ` (${esc(team.score)})` : ''}, ${date}</p></div>`;
+  return `<div class="match"><h2>${esc(team.team)}</h2><p>${esc(team.game)}, <span>${esc(team.opponent)} maçı${team.score ? ` (${esc(team.score)})` : ''},</span> ${date}</p></div>`;
 }
 
 export function renderLineup({ lineup: team }, same, { head, send }) {
