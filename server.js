@@ -32,7 +32,11 @@ const game = new GameServer(data);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://x');
+  let url;
+  try { url = new URL(req.url, 'http://x'); } catch { // "//" gibi bozuk bir adres sunucuyu düşürmesin
+    res.writeHead(400);
+    return res.end();
+  }
   if (url.pathname === '/api/clubs') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
     return res.end(clubsJson);
