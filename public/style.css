@@ -1064,6 +1064,8 @@ a.table-row:hover { border-color: var(--line-strong); }
 button.danger { background: color-mix(in srgb, var(--bad) 18%, var(--panel-2)); border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
 
 /* Oyunda: ad yanındaki Elo, dereceli maç notu, kopan rakip, maç sonu Elo kartı */
+.sb-name { display: flex; align-items: baseline; gap: 4px; }
+.sb-name > span { overflow: hidden; text-overflow: ellipsis; } /* uzun adda ad kısalır, Elo tam kalır */
 .elo-tag { font: 600 .74em var(--font); color: var(--muted); font-variant-numeric: tabular-nums; }
 .rated-note { margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--accent); }
 .grace-note { text-align: center; font-size: 14px; color: var(--rival); }

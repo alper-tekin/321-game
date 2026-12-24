@@ -116,12 +116,12 @@ function scoreHtml() {
   return `
     <div class="scoreboard">
       <div class="sb-player">
-        <span class="sb-name me">${esc(a.name)} (sen)${elo(a)}</span>
+        <span class="sb-name me"><span>${esc(a.name)} (sen)</span>${elo(a)}</span>
         <span class="sb-score">${mine}</span>
       </div>
       <div class="sb-mid">${mid}</div>
       <div class="sb-player right">
-        <span class="sb-name rival">${esc(b?.name ?? '—')}${elo(b)}</span>
+        <span class="sb-name rival"><span>${esc(b?.name ?? '—')}</span>${elo(b)}</span>
         <span class="sb-score">${theirs}</span>
         ${b?.left ? '<span class="offline">odadan çıktı</span>' : b && !b.online ? `<span class="offline">bağlantı yok${b.graceUntil ? ` · <b data-until="${b.graceUntil}"></b>` : ''}</span>` : ''}
       </div>
