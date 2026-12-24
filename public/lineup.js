@@ -4,7 +4,8 @@ import { pitch } from './pitch.js';
 
 function title(team) {
   const date = new Date(team.date + 'T12:00').toLocaleDateString('tr-TR', { dateStyle: 'long' });
-  return `<div class="match"><h2>${esc(team.team)}</h2><p>${esc(team.game)} · ${date}</p></div>`;
+  const rival = team.opponent ? ` · rakip ${esc(team.opponent)}${team.score ? ` (${esc(team.score)})` : ''}` : '';
+  return `<div class="match"><h2>${esc(team.team)}</h2><p>${esc(team.game)}${rival} · ${date}</p></div>`;
 }
 
 export function renderLineup({ lineup: team }, same, { head, send }) {

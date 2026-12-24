@@ -184,3 +184,18 @@ test('kayıt hata verirse oyun sürer, sonuç "kaydedilemedi" olarak işaretleni
   s.game.handle(s.a, { t: 'start' }); // rövanş
   assert.notEqual(s.room.phase, 'over');
 });
+
+test('İlk 11: on bir ismin hepsini bulan oyuncunun başarısı maç kaydına geçer', async (t) => {
+  const s = setup(t);
+  s.game.handle(s.a, { t: 'start', mode: 'lineup', target: 1 });
+  s.tick(3_000);
+  for (const p of s.room.play.team.players) {
+    s.game.handle(s.b, { t: 'guess', text: p.name });
+    s.tick(700);
+  }
+  assert.equal(s.room.phase, 'over');
+  await flush();
+  const bora = s.calls[0].players.find((p) => p.userId === 9);
+  assert.deepEqual(bora.feats, ['lineup11']);
+  assert.equal(bora.won, true);
+});
