@@ -123,7 +123,10 @@ npm run build-data
 `data/lineups.json` holds the starting elevens used by İlk 11: Champions League and UEFA Cup / Europa League
 finals, the 2000 Super Cup, and World Cup (1998-2022) and Euro (2000-2024) matches, read from the line-up tables
 on English Wikipedia (CC BY-SA) by `npm run build-lineups`. Players are matched to `football.json` by Wikidata
-ID; a line-up is kept only if all eleven match and at least six are well known (Turkish teams are always kept).
+ID; a line-up is kept only if all eleven match and enough of them are well known (six, fewer for finals and
+semi-finals, none for Turkish teams). Older classics (World Cup finals from 1966, Euro finals 1988-1996, European
+Cup finals 1960-1992) and 2026 are listed by hand in `scripts/classics.mjs` and merged in. `modes/teams.js` draws
+mostly from finals, late rounds, Türkiye and each country's furthest match; group games come up rarely.
 Kits show each team's usual colours, not necessarily the shirt worn that day.
 
 ### Manual corrections
@@ -150,7 +153,7 @@ caught up.
 | `bot.js` | The computer opponent's knowledge, speed and error rate per difficulty level |
 | `data.js` | Loads the dataset, finds common players and checks answers |
 | `public/` | Browser client without a build step: `app.js` (connection, routing, clocks), `start.js` (home and room), `stage.js` (the self-playing sample), `match.js` (score, picks, answers, results), `play.js` and `lineup.js` (the boards), `letters.js` (letter grid and keyboard), `account.js` (sign-in, profile, leaderboard), `shell.js` (game list and toolbar), `art.js` and `badges.js` (drawn shirts, flags, icons), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server), `site.css` (all styles) |
-| `scripts/build-data.mjs`, `scripts/build-lineups.mjs` | Data build scripts |
+| `scripts/build-data.mjs`, `scripts/build-lineups.mjs`, `scripts/classics.mjs` | Data build scripts and hand-entered classic line-ups |
 | `test/` | Room and mode rules, forfeits, question generation, computer opponent, answer matching against the real dataset, line-up data, accounts and Elo against an in-process Postgres, and the HTTP / WebSocket server end to end |
 
 ## Themes

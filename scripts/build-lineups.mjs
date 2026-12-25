@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveClassics } from './classics.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE = path.join(ROOT, 'scripts', '.cache', 'lineups');
@@ -16,6 +17,11 @@ const UA = 'football-lineup-builder/1.0 (Node.js fetch)';
 // Kadrosu tanınan futbolculardan oluşmayan maçlar oyunda çok zor kalır
 const KNOWN_POP = 40;  // bu popülerliğin üstü "tanınan futbolcu" sayılır
 const MIN_KNOWN = 6;   // on birden en az bu kadarı tanınmalı (Türk takımlarında aranmaz)
+// Büyük maçların kadrosu daha az tanınsa da alınır (2004 Porto, 1997 Dortmund, 1998 Hırvatistan…)
+export function minKnown(stage) {
+  if (/^(Şampiyonlar Ligi|Dünya Kupası|Avrupa Şampiyonası) finali$/.test(stage)) return 0;
+  return /yarı finali$|^(UEFA Kupası|Avrupa Ligi) finali$|Süper Kupası$/.test(stage) ? 3 : MIN_KNOWN;
+}
 const TURKISH = new Set(['Türkiye', 'Galatasaray', 'Fenerbahçe', 'Beşiktaş', 'Trabzonspor']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -225,9 +231,10 @@ export function parsePage({ title, text }) {
     let t = 0, open = true;
     for (const line of rest.split('\n')) {
       if (t > 1) break;
-      if (/substitut|^\|\s*colspan.*manager/i.test(line)) { open = false; continue; }
+      // Kadro satırının dipnotunda da "substitution" geçebilir (2022 finali)
+      if (!/^\|\s*(\{\{abbr\||[A-Z]{2,3}\s*\|\|)/.test(line) && /substitut|^\|\s*colspan.*manager/i.test(line)) { open = false; continue; }
       if (/^\|\}/.test(line)) { if (lineups[t].length) { t++; open = true; } continue; }
-      const row = ROW.exec(line);
+      const row = ROW.exec(line.replace(/\{\{abbr\|([A-Z]{2,3})\|[^}]*\}\}/, '$1')); // kimi sayfada {{abbr|RB|Right-back}}
       const pos = row && (POSITION_ALIAS[row[1]] ?? row[1]);
       if (!row || !open || !POSITIONS.has(pos)) continue;
       const ref = playerRef(row[3]);
@@ -281,6 +288,8 @@ const KITS = {
   Valencia: [WHITE], 'CSKA Moskova': ['#c8102e', '#1b3f94', 'half'], Zenit: ['#0090d0'], 'Şahtar Donetsk': ['#ff6600'],
   'Werder Bremen': ['#1d9053'], Porto: ['#00428c', WHITE, 'stripe'], 'Athletic Bilbao': ['#ee2523', WHITE, 'stripe'],
   'Tottenham Hotspur': [WHITE], Villarreal: ['#ffe667'], Roma: ['#8e1f2f'], Atalanta: ['#1e71b8', BLACK, 'stripe'], 'Bayer Leverkusen': ['#e32221'],
+  'Batı Almanya': [WHITE], 'Sovyetler Birliği': ['#c8102e'], Kızılyıldız: ['#d4121a', WHITE, 'stripe'], Sampdoria: ['#1b5cab', WHITE, 'band'],
+  'Aston Villa': ['#670e36', '#95bfe5', 'half'], Lazio: ['#87d8f7'], Celtic: ['#018749', WHITE, 'stripe'], Monaco: ['#e2001a', WHITE, 'half'],
 };
 
 const teamName = (t) => (t.kind === 'nation' ? NATIONS[t.code] ?? null : CLUBS[t.text] ?? t.text);
@@ -292,6 +301,12 @@ export function kitOf(name, kit = {}) {
 }
 
 // ---------- Ana akış ----------
+
+// Kadrodaki bir futbolcunun dosyaya yazılan hali
+function entry(rec, { pos, no, text }) {
+  const aka = [...new Set([text, ...(rec.aliases ?? [])])].filter((a) => a !== rec.name && a.length >= 3 && a.length <= 30).slice(0, 4);
+  return { pos, no, name: rec.name, short: text, pop: rec.pop, aka };
+}
 
 async function main() {
   const football = JSON.parse(await fs.readFile(path.join(ROOT, 'data', 'football.json'), 'utf8'));
@@ -317,17 +332,22 @@ async function main() {
       if (list.some((p) => ['DF', 'MF', 'FW'].includes(p.pos))) { skipped.noFormation++; return; } // dizilişi yazılmamış, sahaya yerleşmez
       const players = list.map((p) => {
         const rec = byId.get(ids.get(p.target));
-        if (!rec) return null;
-        const aka = [...new Set([p.text, ...(rec.aliases ?? [])])].filter((a) => a !== rec.name && a.length >= 3 && a.length <= 30).slice(0, 4);
-        return { pos: p.pos, no: p.no, name: rec.name, short: p.text, pop: rec.pop, aka };
+        return rec ? entry(rec, p) : null;
       });
       if (players.some((p) => !p)) { skipped.unmatched++; return; }
       const team = names[side], opponent = names[1 - side];
       const known = players.filter((p) => p.pop >= KNOWN_POP).length;
-      if (known < MIN_KNOWN && !TURKISH.has(team)) { skipped.obscure++; return; }
+      if (known < minKnown(m.stage) && !TURKISH.has(team)) { skipped.obscure++; return; }
       const score = m.score && (side === 0 ? m.score : [m.score[1], m.score[0]]);
       lineups.push({ team, opponent, game: m.stage, date: m.date, score: score ? score.join('–') : null, kit: kitOf(team, m.kits[side]), players });
     });
+  }
+  // Taranan sayfaların dışındaki efsane maçlar
+  const { out: classics, problems } = resolveClassics(football);
+  if (problems.length) throw new Error(`scripts/classics.mjs: bulunamayan futbolcular\n  ${problems.join('\n  ')}`);
+  for (const { team, opponent, game, date, score, players } of classics) {
+    if (lineups.some((l) => l.team === team && l.date === date)) continue;
+    lineups.push({ team, opponent, game, date, score, kit: kitOf(team), players: players.map(({ pos, no, short, rec }) => entry(rec, { pos, no, text: short })) });
   }
   lineups.sort((a, b) => a.date.localeCompare(b.date) || a.team.localeCompare(b.team, 'tr'));
   await fs.writeFile(OUT, '[\n' + lineups.map((l) => JSON.stringify(l)).join(',\n') + '\n]\n');

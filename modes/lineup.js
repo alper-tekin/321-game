@@ -4,7 +4,7 @@
 // daha çok bulan turu alır.
 import { cleanWord, scoreWord } from '../public/words.js';
 import { surname } from '../public/squad.js';
-import { teams } from './teams.js';
+import { drawTeam } from './teams.js';
 
 const ROUND_MS = 180_000;
 const LAST_MS = 45_000; // bir tarafın bütün hakları bitince öbürüne kalan en uzun süre
@@ -13,9 +13,11 @@ const pace = { easy: [26, 40], medium: [18, 30], hard: [12, 20] }; // bilgisayar
 
 function start(room) {
   const seen = room.seen('lineup');
-  if (seen.size >= teams.length) seen.clear();
-  const pool = teams.filter((t) => !seen.has(t) && t !== room.lastTeam);
-  const team = pool[Math.floor(Math.random() * pool.length)];
+  let team = drawTeam((t) => seen.has(t) || t === room.lastTeam);
+  if (!team) { // bütün kadrolar oynandı
+    seen.clear();
+    team = drawTeam((t) => t === room.lastTeam);
+  }
   seen.add(team);
   room.lastTeam = team;
   room.play = {

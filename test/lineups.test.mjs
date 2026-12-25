@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { teams } from '../modes/teams.js';
+import { drawTeam, groups, teams } from '../modes/teams.js';
 import { label, spots, surname } from '../public/squad.js';
-import { kitOf, parsePage, parseTeam, playerRef } from '../scripts/build-lineups.mjs';
+import { kitOf, minKnown, parsePage, parseTeam, playerRef } from '../scripts/build-lineups.mjs';
+import { classics, resolveClassics } from '../scripts/classics.mjs';
 
 // public/squad.js'teki SPOT tablosunun bildiği mevkiler (sahada yerini bulamayan mevki olmamalı)
 const PITCH = new Set(['GK', 'SW', 'CB', 'DF', 'RB', 'LB', 'RWB', 'LWB', 'DM', 'CM', 'MF', 'RM', 'LM', 'AM', 'SS', 'RW', 'LW', 'RF', 'LF', 'CF', 'FW']);
@@ -30,6 +31,42 @@ test('kadro verisi: yüzlerce gerçek maç, her kadroda 11 oyuncu ve sahada yeri
   const has = (team, date) => teams.some((t) => t.team === team && t.date === date);
   assert.ok(has('Galatasaray', '2000-05-17'), 'UEFA Kupası finali');
   assert.ok(has('Türkiye', '2002-06-22'), '2002 Senegal çeyrek finali');
+});
+
+test('büyük finaller: 1993 sonrası her Şampiyonlar Ligi ve 1966 sonrası her Dünya Kupası finalinin iki kadrosu da var', () => {
+  const years = (game) => teams.filter((t) => t.game === game).reduce((m, t) => m.set(t.date.slice(0, 4), (m.get(t.date.slice(0, 4)) ?? 0) + 1), new Map());
+  const ucl = years('Şampiyonlar Ligi finali');
+  for (let y = 1993; y <= 2026; y++) assert.equal(ucl.get(String(y)), 2, `Şampiyonlar Ligi ${y}`);
+  const cup = years('Dünya Kupası finali');
+  for (let y = 1966; y <= 2026; y += 4) assert.equal(cup.get(String(y)), 2, `Dünya Kupası ${y}`);
+  assert.equal(new Set(teams.map((t) => `${t.team} ${t.date}`)).size, teams.length, 'aynı kadro iki kez yazılmaz');
+});
+
+test('efsane maçlar: her futbolcu tek bir kayda bağlanır', () => {
+  const football = JSON.parse(fs.readFileSync(new URL('../data/football.json', import.meta.url), 'utf8'));
+  const { out, problems } = resolveClassics(football);
+  assert.deepEqual(problems, []);
+  assert.equal(out.length, classics.length);
+  for (const m of out) assert.equal(new Set(m.players.map((p) => p.rec.id)).size, 11, `${m.team} ${m.date}`);
+});
+
+test('kadro seçimi: finaller ve önemli milli maçlar öne çıkar, oynanan kadro yeniden gelmez', () => {
+  const { club, nation, other } = groups(teams);
+  assert.equal(club.length + nation.length + other.length, teams.length);
+  const big = new Set([...club, ...nation].map((x) => x.team));
+  for (const team of new Set(teams.map((t) => t.team))) assert.ok([...big].some((t) => t.team === team), `${team} öne çıkan bir kadroyla temsil edilir`);
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const drawn = Array.from({ length: 4000 }, () => drawTeam(undefined, random));
+  const share = drawn.filter((t) => big.has(t)).length / drawn.length;
+  assert.ok(share > 0.89 && share < 0.95, `öne çıkanların payı ${share}`);
+  const seen = new Set();
+  for (let t; (t = drawTeam((x) => seen.has(x), random)); ) { assert.ok(!seen.has(t)); seen.add(t); }
+  assert.equal(seen.size, teams.length, 'sonunda bütün kadrolar çıkar');
+});
+
+test('eşik: finalde kadro tanınmasa da alınır, grup maçında alınmaz', () => {
+  assert.deepEqual(['Şampiyonlar Ligi finali', 'Dünya Kupası finali', 'Avrupa Ligi finali', 'Dünya Kupası yarı finali', 'Dünya Kupası çeyrek finali', 'Dünya Kupası A Grubu'].map(minKnown), [0, 0, 3, 3, 6, 6]);
 });
 
 test('saha yerleşimi: hiçbir kadroda forma formanın üstüne binmez, herkes sahanın içindedir', () => {
