@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { drawTeam, groups, teams } from '../modes/teams.js';
+import { drawTeam, groups, teams as asked } from '../modes/teams.js';
 import { label, spots, surname } from '../public/squad.js';
 import { kitOf, minKnown, parsePage, parseTeam, playerRef } from '../scripts/build-lineups.mjs';
 import { classics, resolveClassics } from '../scripts/classics.mjs';
+
+const teams = JSON.parse(fs.readFileSync(new URL('../data/lineups.json', import.meta.url), 'utf8')); // dosyadaki bütün kadrolar; oyunda sorulanlar: asked
 
 // public/squad.js'teki SPOT tablosunun bildiği mevkiler (sahada yerini bulamayan mevki olmamalı)
 const PITCH = new Set(['GK', 'SW', 'CB', 'DF', 'RB', 'LB', 'RWB', 'LWB', 'DM', 'CM', 'MF', 'RM', 'LM', 'AM', 'SS', 'RW', 'LW', 'RF', 'LF', 'CF', 'FW']);
@@ -50,19 +52,28 @@ test('efsane maçlar: her futbolcu tek bir kayda bağlanır', () => {
   for (const m of out) assert.equal(new Set(m.players.map((p) => p.rec.id)).size, 11, `${m.team} ${m.date}`);
 });
 
-test('kadro seçimi: finaller ve önemli milli maçlar öne çıkar, oynanan kadro yeniden gelmez', () => {
-  const { club, nation, other } = groups(teams);
-  assert.equal(club.length + nation.length + other.length, teams.length);
-  const big = new Set([...club, ...nation].map((x) => x.team));
-  for (const team of new Set(teams.map((t) => t.team))) assert.ok([...big].some((t) => t.team === team), `${team} öne çıkan bir kadroyla temsil edilir`);
+test('sorulan kadrolar: 2010 sonrası büyük maçlar, en az 200 soru, grup maçı yok', () => {
+  assert.ok(asked.length >= 200, `soru sayısı ${asked.length}`);
+  for (const t of asked) {
+    assert.ok(t.date >= '2010', `${t.team} ${t.date}`);
+    assert.match(t.game, /finali$|üçüncülük maçı$|son 16 turu$/, `${t.team} ${t.date}`);
+  }
+  const count = (game) => asked.filter((t) => t.game === game).length;
+  assert.equal(count('Şampiyonlar Ligi finali'), 34);
+  assert.equal(count('Dünya Kupası finali'), 10);
+});
+
+test('kadro seçimi: finaller öne çıkar, oynanan kadro yeniden gelmez', () => {
+  const { club, nation } = groups(asked);
+  assert.equal(club.length + nation.length, asked.length);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const drawn = Array.from({ length: 4000 }, () => drawTeam(undefined, random));
-  const share = drawn.filter((t) => big.has(t)).length / drawn.length;
-  assert.ok(share > 0.89 && share < 0.95, `öne çıkanların payı ${share}`);
+  const share = drawn.filter((t) => / finali$/.test(t.game) && !/(yarı|çeyrek) finali$/.test(t.game)).length / drawn.length;
+  assert.ok(share > 0.6 && share < 0.7, `finallerin payı ${share}`);
   const seen = new Set();
   for (let t; (t = drawTeam((x) => seen.has(x), random)); ) { assert.ok(!seen.has(t)); seen.add(t); }
-  assert.equal(seen.size, teams.length, 'sonunda bütün kadrolar çıkar');
+  assert.equal(seen.size, asked.length, 'sonunda bütün kadrolar çıkar');
 });
 
 test('eşik: finalde kadro tanınmasa da alınır, grup maçında alınmaz', () => {

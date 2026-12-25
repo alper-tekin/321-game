@@ -2,30 +2,28 @@
 // futbolcular data/football.json'daki kayıtlarla eşleştirilir. Yenilemek için: node scripts/build-lineups.mjs
 import fs from 'node:fs';
 
-export const teams = JSON.parse(fs.readFileSync(new URL('../data/lineups.json', import.meta.url), 'utf8'));
+const all = JSON.parse(fs.readFileSync(new URL('../data/lineups.json', import.meta.url), 'utf8'));
 
-// Kadrolar üç kümeye ayrılır; hangi kümeden çıkacağı SHARE ile, küme içinde hangisinin çıkacağı weight ile belirlenir.
-// Yoksa sayıca çok olan grup maçları finalleri boğar.
-//   kulüp: Avrupa kupası finalleri · milli: Türkiye, final / yarı final / çeyrek final ve her ülkenin en ileri gittiği maç · diğer
-export const SHARE = { club: 0.45, nation: 0.47, other: 0.08 };
+// Oyunda yalnız yakın dönemin büyük maçları sorulur: kulüplerde Avrupa kupası finalleri, millilerde Dünya Kupası'nın
+// son 16'dan, Avrupa Şampiyonası'nın çeyrek finalden sonrası. Türkiye'nin eleme turu maçları da girer.
+// Dosyadaki eski maçlar ve grup maçları durur ama sorulmaz.
+export const SINCE = '2010';
+const CLUB = /^(Şampiyonlar Ligi|Avrupa Ligi) finali$/;
+const STAGES = [/^(Dünya Kupası|Avrupa Şampiyonası) finali$/, /yarı finali$|üçüncülük maçı$/, /çeyrek finali$/, /^Dünya Kupası son 16 turu$/];
+const WEIGHT = [5, 2.5, 1, 0.5];
+const stage = (t) => STAGES.findIndex((r) => r.test(t.game));
+const big = (t) => t.date >= SINCE && (CLUB.test(t.game) || stage(t) >= 0 || (t.team === 'Türkiye' && /son 16 turu$/.test(t.game)));
 
-const STAGES = [/^(Dünya Kupası|Avrupa Şampiyonası) finali$/, /yarı finali$|üçüncülük maçı$/, /çeyrek finali$/, /son 16 turu$/, /Grubu$/];
-const CLUB = /^(Şampiyonlar Ligi|Şampiyon Kulüpler Kupası|UEFA Kupası|Avrupa Ligi) finali$|^UEFA Süper Kupası$/;
-const fame = (t) => t.players.reduce((n, p) => n + p.pop, 0);
+export const teams = all.filter(big);
 
-export function groups(all) {
-  const out = { club: [], nation: [], other: [] };
-  const stage = (t) => STAGES.findIndex((r) => r.test(t.game));
-  const best = new Map(); // ülkenin en ileri gittiği maç, eşitse en tanınan kadrosu
-  for (const t of all) {
-    if (CLUB.test(t.game)) continue;
-    const b = best.get(t.team);
-    if (!b || stage(t) < stage(b) || (stage(t) === stage(b) && fame(t) > fame(b))) best.set(t.team, t);
-  }
-  for (const t of all) {
-    if (CLUB.test(t.game)) out.club.push({ team: t, weight: /^Şampiyon/.test(t.game) || t.team === 'Galatasaray' ? 2 : 1 });
-    else if (t.team === 'Türkiye' || stage(t) <= 2 || best.get(t.team) === t) out.nation.push({ team: t, weight: [5, 2.5, 1][stage(t)] ?? 1 });
-    else out.other.push({ team: t, weight: 1 });
+// Hangi kümeden çıkacağı SHARE ile, küme içinde hangisinin çıkacağı weight ile belirlenir: finaller en sık gelir.
+export const SHARE = { club: 0.45, nation: 0.55 };
+
+export function groups(list) {
+  const out = { club: [], nation: [] };
+  for (const t of list) {
+    if (CLUB.test(t.game)) out.club.push({ team: t, weight: /^Şampiyon/.test(t.game) ? 2 : 1 });
+    else out.nation.push({ team: t, weight: t.team === 'Türkiye' ? 1 : WEIGHT[stage(t)] });
   }
   return out;
 }
