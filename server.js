@@ -5,6 +5,7 @@ import { loadData } from './data.js';
 import { openDatabase } from './db.js';
 import { createAccounts } from './accounts.js';
 import { createSite } from './site.js';
+import { keepConnecting } from './connect.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3210;
@@ -16,9 +17,11 @@ console.log(`Veri yüklendi: ${data.clubs.length} kulüp, ${data.players.length}
 // Bağlantı arka planda kurulur: sayfa ve hesapsız oyun veritabanını beklemez.
 const url = process.env.DATABASE_URL?.trim();
 const accounts = url
-  ? openDatabase(url)
-      .then((db) => { console.log(`Veritabanı hazır (${db.kind}), hesaplar açık`); return createAccounts(db); })
-      .catch((err) => { console.error('Veritabanına bağlanılamadı, hesaplar kapalı:', err.message); return null; })
+  ? keepConnecting(async () => {
+      const db = await openDatabase(url);
+      console.log(`Veritabanı hazır (${db.kind}), hesaplar açık`);
+      return createAccounts(db);
+    })
   : null;
 if (!url) console.log('DATABASE_URL tanımlı değil: hesaplar kapalı, oyun hesapsız çalışır');
 

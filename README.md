@@ -137,6 +137,7 @@ caught up.
 
 | Path | Description |
 |---|---|
+| `connect.js` | Opens the account service and keeps retrying while the database is unreachable |
 | `server.js` | Entry point: loads the data, opens the database if `DATABASE_URL` is set, starts the server |
 | `site.js` | HTTP server, static files, security headers, data endpoints and the WebSocket endpoint |
 | `api.js` | Account endpoints: `/api/me`, `/api/register`, `/api/login`, `/api/logout`, `/api/account`, `/api/profile/:name`, `/api/leaderboard` |
@@ -172,3 +173,5 @@ Render's free instances have no persistent disk, so accounts need an external da
 [Neon](https://neon.tech) Postgres project is enough: create one, copy its connection string and set it as the
 `DATABASE_URL` environment variable in the Render dashboard (Environment). Never commit it; the repository is
 public. The tables are created on the first start. Without `DATABASE_URL` the site runs without accounts.
+If the database is unreachable when the server starts, the site runs without accounts and keeps retrying in the
+background (`connect.js`); accounts open by themselves once it answers.

@@ -68,7 +68,12 @@ const MIGRATIONS = [
 export async function openDatabase(url, { log = console } = {}) {
   if (!url) return null;
   const db = url.startsWith('pglite:') ? await openPglite(url.slice('pglite:'.length)) : await openPostgres(url, log);
-  await migrate(db);
+  try {
+    await migrate(db);
+  } catch (err) {
+    await db.close().catch(() => {}); // yeniden denemelerde yarım kalan bağlantılar birikmesin
+    throw err;
+  }
   return db;
 }
 

@@ -37,9 +37,9 @@ function securityHeaders(req) {
   };
 }
 
-// accounts: hesap servisi, onu veren bir söz ya da null (hesaplar kapalı)
+// accounts: hesap servisi, onu veren bir söz ya da işlev (connect.js) ya da null (hesaplar kapalı)
 export function createSite({ data, accounts = null, log = console, graceMs } = {}) {
-  const getAccounts = () => Promise.resolve(accounts).catch(() => null);
+  const getAccounts = () => Promise.resolve(typeof accounts === 'function' ? accounts() : accounts).catch(() => null);
 
   // Takım seçimi için istemciye gönderilen liste. Seçim Wikidata kimliğiyle yapılır, veri yenilense de kaymaz.
   const clubsJson = JSON.stringify(data.clubs.map((c) => [c.id, c.name, c.country, c.aliases, data.kitOf?.(c.id) ?? null]));
