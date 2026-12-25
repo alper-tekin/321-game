@@ -15,7 +15,7 @@ test('istemcide satır içi olay işleyicisi yok (güvenlik politikası çalış
 
 // Düğmeler data-do ile konuşur: karşılığı yazılmamış bir ad sessizce hiçbir şey yapmaz
 test('her düğmenin bir karşılığı var', () => {
-  const code = files.filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(new URL(f, dir), 'utf8'));
+  const code = files.filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(new URL(f, dir), 'utf8').replaceAll('\r\n', '\n'));
   const known = new Set(code.flatMap((c) => [...c.matchAll(/onAction\(\{(\n[\s\S]*?\n|.*)\}\);/g)].flatMap((m) => [...m[1].matchAll(/(?:^|[\s,{])(?:async )?(\w+)(?=\s*[:(,]|\s*$)/g)].map((x) => x[1]))));
   const used = new Set(code.flatMap((c) => [...c.matchAll(/data-do="(\w+)"/g)].map((m) => m[1])));
   assert.ok(used.size > 15);
