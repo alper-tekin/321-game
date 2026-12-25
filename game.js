@@ -85,7 +85,7 @@ export class GameServer {
     const room = this.rooms.get(String(code || ''));
     const player = room?.present.find((p) => p.token === token);
     if (!player) return send(conn, { t: 'rejoinFailed' });
-    if (player.conn && player.conn !== conn) player.conn.close?.();
+    if (player.conn && player.conn !== conn) player.conn.close?.(4001); // istemci bu kodu görünce yeniden bağlanmaz (iki pencere birbirini düşürmesin)
     this.attach(conn, room, player);
   }
 

@@ -13,7 +13,7 @@ import { SESSION_COOKIE, cookies, createApi, sameOrigin } from './api.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
 // index.html'deki satır içi tema betiğinin özeti: güvenlik politikası yalnız bu satır içi betiğe izin verir
 const INLINE = [...fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)]
@@ -25,8 +25,7 @@ function securityHeaders(req) {
     'Content-Security-Policy': [
       "default-src 'self'",
       `script-src 'self' ${INLINE}`,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      'font-src https://fonts.gstatic.com',
+      "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data:",
       `connect-src 'self' ws://${host} wss://${host}`,
       "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'",
@@ -34,6 +33,7 @@ function securityHeaders(req) {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
+    'X-Oyun': '321', // çevrimdışı kopya (sw.js) yalnız bu başlığı taşıyan yanıtları saklar
   };
 }
 
@@ -109,7 +109,7 @@ export function createSite({ data, accounts = null, log = console, graceMs } = {
         res.writeHead(404);
         return res.end('Bulunamadı');
       }
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': url.pathname.startsWith('/fonts/') ? 'public, max-age=31536000' : 'no-cache' });
       res.end(body);
     });
   });

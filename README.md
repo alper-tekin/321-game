@@ -155,7 +155,40 @@ caught up.
 | `data.js` | Loads the dataset, finds common players and checks answers |
 | `public/` | Browser client without a build step: `app.js` (connection, routing, clocks), `start.js` (home and room), `stage.js` (the self-playing sample), `match.js` (score, picks, answers, results), `play.js` and `lineup.js` (the boards), `letters.js` (letter grid and keyboard), `account.js` (sign-in, profile, leaderboard), `shell.js` (game list and toolbar), `art.js` and `badges.js` (drawn shirts, flags, icons), `modes.js` (names and rules), `search.js` (suggestions), `words.js` (word puzzle rules, shared with the server), `site.css` (all styles) |
 | `scripts/build-data.mjs`, `scripts/build-lineups.mjs`, `scripts/classics.mjs` | Data build scripts and hand-entered classic line-ups |
+| `android/`, `scripts/build-icons.mjs` | Android app, store texts and the icon generator (see Phone app) |
 | `test/` | Room and mode rules, forfeits, question generation, computer opponent, answer matching against the real dataset, line-up data, accounts and Elo against an in-process Postgres, and the HTTP / WebSocket server end to end |
+
+## Phone app
+
+The game runs on phones in two ways, both from the same files in `public/`:
+
+- **Installed from the browser** (Android and iPhone): `manifest.webmanifest`, the icons and `sw.js`, which keeps a
+  copy of the screens for offline starts. Only the installed version registers the service worker.
+- **Android app** (`android/`): one activity with a web view. It opens the site's own address but reads the screens
+  from the package, so it starts at once even while the server sleeps; game data and the live connection always
+  come from the server.
+
+`public/phone.js` holds what differs on a phone: the back button asks before leaving a room, the invite link goes
+to the system share sheet, and the room key survives the system closing the app.
+
+```bash
+cd android
+./gradlew assembleDebug                                   # test build against the live site
+./gradlew assembleDebug -Psite=http://localhost:3210      # against a local server (adb reverse tcp:3210 tcp:3210)
+./gradlew bundleRelease                                   # store package, signed if keystore.properties exists
+```
+
+`keystore.properties` (git-ignored) holds `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. If OneDrive
+locks the build folder, move it with `-PcikisKlasoru=C:/some/folder`.
+
+**When the messages between page and server change**, installed apps still carry the old screens. Raise `minApp` in
+`public/app.json` and `EKRAN_SURUMU` in `android/app/build.gradle.kts` together: older apps then load the screens
+from the site instead of the package.
+
+Invite links open in the app by themselves only after `/.well-known/assetlinks.json` is served with the signing
+fingerprint shown in Play Console. Until then they open in the browser.
+
+The icon is drawn once in `scripts/build-icons.mjs`, which writes every size. Store texts are in `android/store/`.
 
 ## Themes
 

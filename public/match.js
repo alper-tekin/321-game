@@ -24,6 +24,9 @@ const choice = (p) => (p.pickKind === 'country' ? p.country : p.club);
 const picture = (p) => (p.pickKind === 'country' ? flag(p.country?.name ?? '') : clubShirt(p.club));
 const side = (p, who, cls = '') => tile(`${picture(p)}<span>${esc(choice(p)?.name ?? '')}</span><span class="kim">${esc(who)}</span>`, cls);
 
+// Odadan çıkma düğmesi hiç maç çizilmeden de basılabilir: araçlar başta verilir
+export const initMatch = (given) => { tools = given; };
+
 export function renderMatch(next, given) {
   state = next;
   tools = given;

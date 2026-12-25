@@ -6,8 +6,9 @@ import { PICTURES, emptyShirt, nameShirt } from './art.js';
 import { THEME, gameList, toolbar } from './shell.js';
 import { accountButtons } from './account.js';
 import { sample } from './stage.js';
+import { canShare, shareLink } from './phone.js';
 
-let tools; // app.js'ten gelir: store, send, create, join, user
+let tools; // app.js'ten gelir: store, send, create, join, user, waiting, cancel
 let room;  // odadaysak sunucudaki durum, girişteysek null
 const pick = {}; // girişteki seçimler: mode, rival ('friend' | 'bot' | 'code'), level
 let shared = null; // davet linki bu oda için kopyalandı
@@ -59,11 +60,12 @@ function drawHome() {
     <p class="oyun-tarif" aria-live="polite">${invited ? `Oda kodu ${esc(invited)}. Oyunu odayı kuran seçer.` : mode.brief}</p>
     ${group('rakip', 'rival', 'Rakip', [['friend', 'Arkadaş'], ['bot', 'Bilgisayar'], ['code', 'Kodum var']], pick.rival)}
     ${group('seviye', 'level', 'Bilgisayarın seviyesi', LEVELS, pick.level)}
-    <form class="basla" id="basla">${name}${code}<button class="ana">${invited || code ? 'Odaya gir' : bot ? 'Maçı başlat' : 'Arkadaşını çağır'}</button></form>`);
+    <form class="basla" id="basla">${name}${code}<button class="ana" ${tools.waiting ? 'disabled' : ''}>${tools.waiting ? tools.waiting : invited || code ? 'Odaya gir' : bot ? 'Maçı başlat' : 'Arkadaşını çağır'}</button></form>`);
 }
 
 function choose(change) {
   if (room) return tools.send({ t: 'settings', ...change });
+  tools.cancel(); // beklerken seçim değişirse eski istek gitmesin
   Object.assign(pick, change);
   for (const [k, v] of Object.entries(change)) if (v !== 'code') tools.store.set(k, v);
   drawHome();
@@ -113,7 +115,7 @@ function drawRoom() {
 
   fill('.panel', `<h1>${mode.name}</h1><p class="oyun-tarif">${mode.brief}</p>${room.rated ? '<p class="elo-not">Elo maçı: ikinizin de hesabı var</p>' : ''}${host
     ? `<div class="puan oda-dar"><span>Kaç puanda bitsin?</span>${group('secenek sayi', 'target', 'Kaç puanda bitsin?', room.targets.map((n) => [n, n]), room.target)}</div>${bot ? group('secenek', 'level', 'Bilgisayarın seviyesi', LEVELS, room.level) : ''}
-       <button type="button" class="ana" data-do="${rival ? 'start' : 'share'}">${rival ? 'Maçı başlat' : `Davet linkini ${navigator.share ? 'gönder' : 'kopyala'}`}</button>`
+       <button type="button" class="ana" data-do="${rival ? 'start' : 'share'}">${rival ? 'Maçı başlat' : `Davet linkini ${canShare() ? 'gönder' : 'kopyala'}`}</button>`
     : `<p class="bekle">${room.target} puana ulaşan kazanır</p>`}`);
 }
 
@@ -121,7 +123,7 @@ async function share() {
   const { code } = room;
   const url = `${location.origin}/?oda=${code}`;
   try {
-    if (navigator.share) return await navigator.share({ title: '3-2-1', text: `Oda kodu: ${code}`, url });
+    if (canShare()) return await shareLink({ title: '3-2-1', text: `Oda kodu: ${code}`, url });
     await navigator.clipboard.writeText(url);
     shared = code;
     if (room?.code === code && room.phase === 'lobby') drawRoom();

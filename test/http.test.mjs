@@ -31,6 +31,49 @@ const call = (path, { method = 'GET', body, cookie, origin = base, type = 'appli
   headers: { ...(body !== undefined ? { 'Content-Type': type } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(origin ? { Origin: origin } : {}) },
   body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
 });
+test('aynı oyuncu ikinci bağlantıdan dönünce ilki 4001 ile kapanır, lobideki misafir odada kalır', async () => {
+  const host = socket(), guest = socket(), again = socket();
+  await Promise.all([host.open, guest.open, again.open]);
+  host.send({ t: 'create', name: 'Ev' });
+  const { code } = await host.next((m) => m.t === 'joined');
+  guest.send({ t: 'join', code, name: 'Konuk' });
+  const { token } = await guest.next((m) => m.t === 'joined');
+  const closed = new Promise((resolve) => guest.ws.on('close', resolve));
+  again.send({ t: 'rejoin', code, token });
+  assert.equal((await again.next((m) => m.t === 'joined')).code, code);
+  assert.equal(await closed, 4001);
+  assert.equal((await again.next((m) => m.t === 'state')).state.players.length, 2);
+  host.ws.close();
+  again.ws.close();
+});
+
+// Telefona kurulan sürüm (manifest, çevrimdışı kopya) ve Android uygulamasının beklediği dosyalar
+test('kurulabilir sürüm: manifest, ikonlar ve çevrimdışı dosyalar sunuluyor', async () => {
+  const manifest = await fetch(`${base}/manifest.webmanifest`);
+  assert.match(manifest.headers.get('content-type'), /application\/manifest\+json/);
+  const { icons, display } = await manifest.json();
+  assert.equal(display, 'standalone');
+  assert.ok(icons.some((i) => i.purpose === 'maskable'));
+  for (const { src, sizes } of icons) {
+    const png = Buffer.from(await (await fetch(base + src)).arrayBuffer());
+    assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes, src);
+  }
+  const sw = await (await fetch(`${base}/sw.js`)).text();
+  const files = Function(`${/const FILES = [\s\S]*?;\n/.exec(sw.replaceAll('\r\n', '\n'))[0]} return FILES;`)();
+  assert.ok(files.length > 30);
+  for (const f of files) {
+    const res = await fetch(base + f);
+    assert.equal(res.status, 200, f);
+    assert.equal(res.headers.get('x-oyun'), '321', f);
+  }
+  // Sayfanın yüklediği her betik çevrimdışı listede olmalı: biri eksik kalırsa uygulama çevrimdışı açılmaz
+  const seen = new Set(['/app.js']);
+  for (const f of seen) for (const [, dep] of (await (await fetch(base + f)).text()).matchAll(/from '\.\/([\w-]+\.js)'/g)) seen.add(`/${dep}`);
+  for (const f of seen) assert.ok(files.includes(f), f);
+  assert.ok(Number.isInteger((await (await fetch(`${base}/app.json`)).json()).minApp));
+  assert.equal((await fetch(`${base}/gizlilik.html`)).status, 200);
+});
+
 const sidOf = (res) => /sid=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
 const PASS = 'uzun-bir-sifre-42';
 

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">3-2-1 Futbol</string>
+    <string name="paylas">Daveti gönder</string>
+    <string name="webview_eski">Oyunun açılması için telefondaki Android System WebView uygulamasını Play Store’dan güncelle.</string>
+</resources>
