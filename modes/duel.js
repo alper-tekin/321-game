@@ -19,7 +19,10 @@ function pickKind(room, player) {
 function start(room) {
   room.match.used ??= new Set(); // bu maçta seçilmiş kulüpler (indeks); iki oyuncu için ortak kilit
   room.match.usedCountries ??= new Set(); // bu maçta seçilmiş ülkeler (kimlik)
-  room.play = { picks: new Map(), countryPicks: new Map() }; // playerId -> kulüp indeksi / ülke kimliği
+  room.play = {
+    picks: new Map(), countryPicks: new Map(), // playerId -> kulüp indeksi / ülke kimliği
+    random: new Set(), // seçimi rastgele yapılanlar: bilgisayar ve süresi dolan oyuncu
+  };
   room.setPhase('pick', PICK_MS, () => autoPick(room));
 }
 
@@ -56,6 +59,7 @@ function autoPick(room) {
   const { picks, countryPicks } = room.play;
   const random = (pool) => pool[Math.floor(Math.random() * pool.length)];
   for (const p of room.players) {
+    if (!(pickKind(room, p) === 'club' ? picks : countryPicks).has(p.id)) room.play.random.add(p.id);
     if (pickKind(room, p) === 'club') {
       if (picks.has(p.id)) continue;
       const taken = new Set(picks.values()); // bu turda zaten seçilenler (aynı takım çakışmasın)
@@ -72,8 +76,37 @@ function autoPick(room) {
   reveal(room);
 }
 
+// İki seçimin ortak futbolcuları
+function common(room) {
+  const { data, players, play: { picks, countryPicks } } = room;
+  if (room.mode !== 'country') return data.commonPlayers(...players.map((p) => picks.get(p.id)));
+  const picker = clubPicker(room);
+  return data.clubCountryPlayers(picks.get(picker.id), countryPicks.get(room.opponent(picker).id));
+}
+
+// Seçimler uymuyorsa, rastgele yapılmış olan cevabı bulunan bir seçenekle değişir. Seçimler hâlâ gizli
+// olduğundan kimse bir şey kaybetmez; oyuncunun kendi seçimine dokunulmaz.
+function avoidEmptyRound(room) {
+  const { data, match, play, puzzles } = room;
+  if (!play.random.size || common(room).length) return;
+  const shuffled = (list) => list.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+  for (const p of room.players.filter((x) => play.random.has(x.id))) {
+    const isClub = pickKind(room, p) === 'club', picks = isClub ? play.picks : play.countryPicks;
+    const old = picks.get(p.id), other = play.picks.get(room.opponent(p).id);
+    const pool = isClub
+      ? puzzles.famousClubs().filter((i) => !match.used.has(i) && i !== other)
+      : puzzles.knownCountries().map((c) => c.id).filter((id) => !match.usedCountries.has(id));
+    for (const option of shuffled(pool)) {
+      picks.set(p.id, option);
+      if (common(room).length) return;
+    }
+    picks.set(p.id, old);
+  }
+}
+
 function reveal(room) {
   const { picks, countryPicks } = room.play;
+  avoidEmptyRound(room);
   if (room.mode === 'country') {
     const picker = clubPicker(room);
     const club = picks.get(picker.id);
@@ -81,13 +114,13 @@ function reveal(room) {
     // Seçimler açıklandı: bu maçta bir daha hiç kimse seçemesin (iptal edilen tur yakmaz)
     room.match.used.add(club);
     room.match.usedCountries.add(country);
-    room.answers = room.data.clubCountryPlayers(club, country);
+    room.answers = common(room);
   } else {
     const [a, b] = room.players.map((p) => picks.get(p.id));
     // İki oyuncu aynı takımı seçtiyse tur anlamsız olur: iptal edip yeni turdan devam
     if (a === b) return room.endRound(null, 'sameClub');
     room.match.used.add(a).add(b);
-    room.answers = room.data.commonPlayers(a, b);
+    room.answers = common(room);
   }
   room.countdown(() => {
     if (room.answers.length === 0) room.endRound(null, 'noCommon');
@@ -136,6 +169,7 @@ function bot(room, me, brain) {
   const { data, play, match } = room;
   if (room.phase === 'pick') {
     const act = () => {
+      play.random.add(me.id);
       if (pickKind(room, me) === 'club') {
         const free = room.puzzles.famousClubs().filter((i) => !match.used.has(i));
         pick(room, me, { club: data.clubs[brain.pick(free)]?.id });

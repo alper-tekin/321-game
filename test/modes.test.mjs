@@ -508,3 +508,50 @@ test('ayarlar: mod değişince geçersiz kalan bitiş puanı modun varsayılanı
   game.handle(a, { t: 'settings', mode: 'constructor', level: '__proto__' });
   assert.equal(lastState(a).mode, 'grid', 'bilinmeyen mod yok sayılmalı');
 });
+
+// Oyuncu seçimini yapar, bilgisayar bekletilmeden kendi hamlesini oynar
+function duelRound(t, mode, human) {
+  const { game, a, room, tick } = setup(t, mode, { bot: true });
+  human(game, a, room);
+  tick(10_000); // bilgisayarın seçmesi en çok 7 sn sürer
+  return { a, room, rival: room.opponent(a.player) };
+}
+
+test('ülke: bilgisayar cevabı olmayan ülke seçerse cevabı olan bir ülkeyle değişir', (t) => {
+  const fener = club('Fenerbahçe'), japan = data.countries.find((c) => c.name === 'Japonya').id;
+  assert.equal(data.clubCountryPlayers(fener, japan).length, 0);
+  t.mock.method(Math, 'random', () => 0.5);
+  const { room, rival } = duelRound(t, 'country', (game, a, r) => {
+    // Bilgisayar Japonya'yı seçmiş olsun, oyuncu sonra Fenerbahçe'yi açıklasın
+    r.play.random.add(r.opponent(a.player).id);
+    r.play.countryPicks.set(r.opponent(a.player).id, japan);
+    game.handle(a, { t: 'pick', club: data.clubs[fener].id });
+  });
+  assert.ok(room.answers.length > 0);
+  assert.notEqual(room.play.countryPicks.get(rival.id), japan);
+  assert.ok(!room.match.usedCountries.has(japan), 'değişen ülke maçta kullanılmış sayılmamalı');
+  assert.equal([...room.play.picks.values()][0], fener, 'oyuncunun seçimi değişmemeli');
+});
+
+test('klasik: bilgisayarın takımıyla ortak futbolcu yoksa takım değişir, oyuncununki kalır', (t) => {
+  const mine = data.clubs.findIndex((c, i) => i > 200 && data.playersOf(i).length > 30
+    && puzzles.famousClubs().some((f) => !data.commonPlayers(i, f).length) && puzzles.famousClubs().some((f) => data.commonPlayers(i, f).length));
+  const bad = puzzles.famousClubs().find((f) => f !== mine && !data.commonPlayers(mine, f).length);
+  const { a, room, rival } = duelRound(t, 'classic', (game, c, r) => {
+    r.play.random.add(r.opponent(c.player).id);
+    r.play.picks.set(r.opponent(c.player).id, bad);
+    game.handle(c, { t: 'pick', club: data.clubs[mine].id });
+  });
+  assert.ok(room.answers.length > 0);
+  assert.equal(room.play.picks.get(a.player.id), mine);
+  assert.notEqual(room.play.picks.get(rival.id), bad);
+});
+
+test('ülke: iki oyuncunun kendi seçimlerine dokunulmaz, tur yine iptal olabilir', (t) => {
+  const { game, a, b, room, tick } = setup(t, 'country');
+  game.handle(a, { t: 'pick', club: data.clubs[club('Fenerbahçe')].id });
+  game.handle(b, { t: 'pickCountry', country: data.countries.find((c) => c.name === 'Japonya').id });
+  tick(3_000);
+  assert.equal(room.answers.length, 0);
+  assert.equal(lastState(a).result.reason, 'noCommon');
+});
